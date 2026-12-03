@@ -150,24 +150,50 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
     return;
   }
 
-  // 1. Havainnoi uhat rajallisten aistien perusteella (ei tiedä todellista sijaintia automaattisesti)
+  // 1. Havainnoi uhat rajallisten aistien perusteella (koira vs. passimies käyttäytyvät eri tavoin)
   let perceivedThreat: HareThreatInput | null = null;
   let closestPerceivedDist = Infinity;
+  const isDriven = hare.behavior === 'PAKO_AJO' || hare.behavior === 'PALUUPERA';
 
   for (const t of threats) {
     const d = Math.hypot(t.pos.x - hare.pos.x, t.pos.y - hare.pos.y);
-    // Äänihavainto: haukku kuuluu kauas, hiljainen liike läheltä (maasto & tuuli vaikuttavat)
-    const soundReach = t.isBarking
-      ? 360 * map.computeSoundPropagation(t.pos, hare.pos, weather.windDirRad, weather.windSpeedMs)
-      : 45 + t.speedMs * 10;
-    // Näköhavainto: lyhyt, riippuu peitteisyydestä
-    const sightReach = 34 * props.visibilityMult;
-    // Hajuhavainto myötätuuleen
     const windToHare = Math.atan2(hare.pos.y - t.pos.y, hare.pos.x - t.pos.x);
     const windAlign = Math.cos(windToHare - weather.windDirRad);
-    const smellReach = windAlign > 0.35 ? 45 + weather.windSpeedMs * 6 : 15;
 
-    const effectiveDetectRange = Math.max(soundReach, sightReach, smellReach);
+    let effectiveDetectRange: number;
+    if (t.isDog) {
+      // Koira: haukku kuuluu kauas, hiljainen liike kohtuulliselta etäisyydeltä
+      const soundReach = t.isBarking
+        ? 360 * map.computeSoundPropagation(t.pos, hare.pos, weather.windDirRad, weather.windSpeedMs)
+        : 22 + t.speedMs * 10;
+      const sightReach = 28 * props.visibilityMult;
+      const smellReach = windAlign > 0.35 ? 36 + weather.windSpeedMs * 4.5 : 10;
+      effectiveDetectRange = Math.max(soundReach, sightReach, smellReach);
+    } else {
+      // Passimies: paikallaan pysyvä ja tuulen alapuolella oleva metsästäjä on lähes huomaamaton;
+      // liike ja metsästäjästä jänikseen puhaltava tuuli sen sijaan paljastavat passin.
+      const hunterProps = map.getPropertiesAt(t.pos.x, t.pos.y);
+      const isHunterStill = t.speedMs < 0.15;
+      const soundProp = map.computeSoundPropagation(t.pos, hare.pos, weather.windDirRad, weather.windSpeedMs);
+      const soundReach = isHunterStill ? 6 : (14 + t.speedMs * 28) * soundProp;
+
+      const combinedVis = Math.min(props.visibilityMult, (props.visibilityMult + hunterProps.visibilityMult) * 0.55);
+      const openStandFactor = hunterProps.visibilityMult > 1.1 ? 1.25 : 1.0;
+      const sightReach = isHunterStill
+        ? (isDriven ? 13 : 20) * combinedVis * openStandFactor
+        : (30 + Math.min(1.5, t.speedMs / 1.1) * 20) * combinedVis * openStandFactor;
+
+      // Hajuhavainto toimii vain, kun tuuli käy metsästäjästä kohti jänistä (windAlign > 0.2)
+      let smellReach = 4;
+      if (windAlign > 0.2) {
+        const coneStrength = (windAlign - 0.2) / 0.8; // 0..1 tuulikartion keskellä
+        const stillFactor = isHunterStill ? 0.85 : 1.0;
+        smellReach = (16 + weather.windSpeedMs * 6.5) * (0.35 + 0.65 * coneStrength) * stillFactor;
+      }
+
+      effectiveDetectRange = Math.max(soundReach, sightReach, smellReach);
+    }
+
     if (d <= effectiveDetectRange && d < closestPerceivedDist) {
       closestPerceivedDist = d;
       perceivedThreat = t;
