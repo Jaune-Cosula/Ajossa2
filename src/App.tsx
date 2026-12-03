@@ -1,0 +1,1406 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  BookOpen,
+  Compass,
+  Crosshair,
+  Eye,
+  Footprints,
+  MapPin,
+  Minus,
+  Pause,
+  Play,
+  Plus,
+  Radio,
+  RotateCcw,
+  Volume2,
+  VolumeX,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { SoundEngine } from './audio/soundEngine';
+import { BarkTimeline } from './components/BarkTimeline';
+import { DaySummaryModal } from './components/DaySummaryModal';
+import { DeveloperPanel } from './components/DeveloperPanel';
+import { EncounterOverlay } from './components/EncounterOverlay';
+import { KennelModal } from './components/KennelModal';
+import { StartModal } from './components/StartModal';
+import { LanguageSwitcher, useI18n } from './i18n';
+import {
+  formatDurationLoc,
+  getCompassAtLoc,
+  getMoveDirectionLoc,
+  getPassAssessmentLoc,
+  getPassNameLoc,
+  getTerrainNameLoc,
+  getTrackInspectionLoc,
+  getWeatherNameFromFi,
+  getWindDirectionLoc,
+  translateSimText,
+} from './i18n/simTranslator';
+import { CameraState, MapRenderer } from './render/mapRenderer';
+import { AudioCallbacks, DEFAULT_SIM_PARAMS, EngineSnapshot, SimulationEngine } from './sim/engine';
+import { KennelState, loadKennel, recordHuntDayForKennelDog, saveKennel } from './sim/kennel';
+import { WORLD_SIZE_M } from './sim/terrain';
+import {
+  DogTraits,
+  MapPresetId,
+  PassAssessment,
+  ShotRecord,
+  SimulationParams,
+  TestScenarioId,
+  TimeSpeedOption,
+  TrackInspectionResult,
+  Vec2,
+  WeatherPreset,
+} from './sim/types';
+import { formatClockTime, WEATHER_PRESETS } from './sim/weather';
+
+type MapToolMode = 'LIIKU' | 'PASSI' | 'MERKINTA';
+
+const SPEED_OPTIONS: TimeSpeedOption[] = [0, 1, 2, 5, 10, 20];
+const FIXED_SIM_DT = 0.5; // sekuntia simulaatioaikaa per fysiikka-askel
+const SESSION_STORAGE_KEY = 'ajossa_active_session_v1';
+
+interface SavedSession {
+  version: 1;
+  savedAtMs: number;
+  speed: TimeSpeedOption;
+  devMode: boolean;
+  rightTab: 'TUTKA' | 'KEHITYS';
+  replayMode: boolean;
+  showSummaryModal: boolean;
+  activeHuntDogId?: string;
+  dayRecordedToKennel?: boolean;
+  lastDayImprovements?: string[];
+  lastDayTooShort?: boolean;
+  isTestScenario?: boolean;
+  camera: CameraState;
+  engineSnapshot: EngineSnapshot;
+}
+
+export default function App() {
+  const { lang, t } = useI18n();
+  const langRef = useRef(lang);
+  langRef.current = lang;
+
+  // Aloitus- ja istuntotilat
+  const [showStartModal, setShowStartModal] = useState(true);
+  const [showKennelModal, setShowKennelModal] = useState(false);
+  const [hasActiveHunt, setHasActiveHunt] = useState(false);
+  const [seed, setSeed] = useState(194501);
+  const [selectedMapId, setSelectedMapId] = useState<MapPresetId>('salokangas');
+  const [selectedWeather, setSelectedWeather] = useState<WeatherPreset>(WEATHER_PRESETS[0]);
+  const [kennel, setKennel] = useState<KennelState>(() => loadKennel());
+  const [params, setParams] = useState<SimulationParams>(DEFAULT_SIM_PARAMS);
+  const [dayImprovementsFi, setDayImprovementsFi] = useState<string[]>([]);
+  const [dayTooShortForProgression, setDayTooShortForProgression] = useState(false);
+  const [isTestScenario, setIsTestScenario] = useState(false);
+
+  // Pelinäkymän tilat
+  const [speed, setSpeed] = useState<TimeSpeedOption>(1);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [devMode, setDevMode] = useState(false);
+  const [rightTab, setRightTab] = useState<'TUTKA' | 'KEHITYS'>('TUTKA');
+  const [showScentOverlay, setShowScentOverlay] = useState(true);
+  const [showHareRanges, setShowHareRanges] = useState(true);
+  const [mapTool, setMapTool] = useState<MapToolMode>('LIIKU');
+  const [replayMode, setReplayMode] = useState(false);
+  const [showSummaryModal, setShowSummaryModal] = useState(false);
+  const [lastInspection, setLastInspection] = useState<TrackInspectionResult | null>(null);
+  const [lastShotBanner, setLastShotBanner] = useState<ShotRecord | null>(null);
+  const [hoverInfo, setHoverInfo] = useState<{
+    terrainFi: string;
+    elevM: number;
+    x: number;
+    y: number;
+    assessment: PassAssessment;
+  } | null>(null);
+
+  // Pakotettu kevyempi UI-päivitys ~10 kertaa sekunnissa
+  const [, setTick] = useState(0);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const soundRef = useRef<SoundEngine | null>(null);
+  const rendererRef = useRef<MapRenderer | null>(null);
+  const engineRef = useRef<SimulationEngine | null>(null);
+
+  const cameraRef = useRef<CameraState>({
+    centerX: 1500,
+    centerY: 1500,
+    pxPerMeter: 0.42,
+  });
+
+  const kennelRef = useRef<KennelState>(kennel);
+  kennelRef.current = kennel;
+  const activeHuntDogIdRef = useRef<string>(kennel.selectedDogId);
+  const hasRecordedDayRef = useRef<boolean>(false);
+  const dayImprovementsRef = useRef<string[]>(dayImprovementsFi);
+  dayImprovementsRef.current = dayImprovementsFi;
+  const dayTooShortRef = useRef<boolean>(dayTooShortForProgression);
+  dayTooShortRef.current = dayTooShortForProgression;
+  const isTestScenarioRef = useRef<boolean>(isTestScenario);
+  isTestScenarioRef.current = isTestScenario;
+
+  const speedRef = useRef<TimeSpeedOption>(speed);
+  speedRef.current = speed;
+  const devModeRef = useRef(devMode);
+  devModeRef.current = devMode;
+  const rightTabRef = useRef(rightTab);
+  rightTabRef.current = rightTab;
+  const replayModeRef = useRef(replayMode);
+  replayModeRef.current = replayMode;
+  const showSummaryRef = useRef(showSummaryModal);
+  showSummaryRef.current = showSummaryModal;
+  const hasActiveHuntRef = useRef(hasActiveHunt);
+  hasActiveHuntRef.current = hasActiveHunt;
+  const showScentRef = useRef(showScentOverlay);
+  showScentRef.current = showScentOverlay;
+  const showRangesRef = useRef(showHareRanges);
+  showRangesRef.current = showHareRanges;
+  const passPreviewRef = useRef<{ pos: Vec2; visibilityRangeM: number } | null>(null);
+
+  // Hiiren raahaus / panorointi
+  const dragRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    camStartX: number;
+    camStartY: number;
+    moved: boolean;
+  }>({
+    active: false,
+    startX: 0,
+    startY: 0,
+    camStartX: 1500,
+    camStartY: 1500,
+    moved: false,
+  });
+
+  const buildAudioCallbacks = useCallback((sound: SoundEngine): AudioCallbacks => {
+    return {
+      onBark: (_pos, intensity, mode, distToHunterM, bearingRad, propagation) => {
+        sound.playDogBark(distToHunterM, bearingRad, propagation, intensity, mode);
+      },
+      onHunterStep: (terrainMult) => {
+        if (speedRef.current <= 2) {
+          sound.playHunterStep(terrainMult);
+        }
+      },
+      onShot: () => {
+        sound.playShotgunBlast();
+      },
+    };
+  }, []);
+
+  const updateKennel = useCallback((next: KennelState) => {
+    setKennel(next);
+    kennelRef.current = next;
+    saveKennel(next);
+  }, []);
+
+  const finalizeHuntDayInKennel = useCallback(
+    (eng: SimulationEngine) => {
+      if (hasRecordedDayRef.current) return;
+      hasRecordedDayRef.current = true;
+
+      if (isTestScenarioRef.current) {
+        dayImprovementsRef.current = [];
+        setDayImprovementsFi([]);
+        dayTooShortRef.current = false;
+        setDayTooShortForProgression(false);
+        return;
+      }
+
+      const curKennel = kennelRef.current;
+      const targetDog =
+        curKennel.dogs.find((d) => d.id === activeHuntDogIdRef.current) ??
+        curKennel.dogs.find((d) => d.id === eng.dog.traits.id || d.traits.name === eng.dog.traits.name);
+
+      if (!targetDog) {
+        dayImprovementsRef.current = [];
+        setDayImprovementsFi([]);
+        dayTooShortRef.current = false;
+        setDayTooShortForProgression(false);
+        return;
+      }
+
+      const result = recordHuntDayForKennelDog(targetDog, eng.getDaySummary());
+      const nextKennel: KennelState = {
+        ...curKennel,
+        dogs: curKennel.dogs.map((d) => (d.id === targetDog.id ? result.updatedDog : d)),
+      };
+      updateKennel(nextKennel);
+      dayImprovementsRef.current = result.improvementsFi;
+      setDayImprovementsFi(result.improvementsFi);
+      dayTooShortRef.current = result.tooShortForProgression;
+      setDayTooShortForProgression(result.tooShortForProgression);
+    },
+    [updateKennel]
+  );
+
+  const saveSession = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine || !hasActiveHuntRef.current) return;
+    try {
+      const payload: SavedSession = {
+        version: 1,
+        savedAtMs: Date.now(),
+        speed: speedRef.current,
+        devMode: devModeRef.current,
+        rightTab: rightTabRef.current,
+        replayMode: replayModeRef.current,
+        showSummaryModal: showSummaryRef.current,
+        activeHuntDogId: activeHuntDogIdRef.current,
+        dayRecordedToKennel: hasRecordedDayRef.current,
+        lastDayImprovements: dayImprovementsRef.current,
+        lastDayTooShort: dayTooShortRef.current,
+        isTestScenario: isTestScenarioRef.current,
+        camera: { ...cameraRef.current },
+        engineSnapshot: engine.exportSnapshot(),
+      };
+      window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Sivuuta tallennusvirheet (esim. täysi selaimen tallennustila)
+    }
+  }, []);
+
+  const createNewEngine = useCallback(
+    (
+      newSeed: number,
+      weather: WeatherPreset,
+      simParams: SimulationParams,
+      dogTraits: DogTraits,
+      mapId: MapPresetId = 'salokangas'
+    ) => {
+      if (!soundRef.current) {
+        soundRef.current = new SoundEngine();
+      }
+      if (!rendererRef.current) {
+        rendererRef.current = new MapRenderer();
+      }
+
+      const sound = soundRef.current;
+      const eng = new SimulationEngine(
+        newSeed,
+        weather,
+        simParams,
+        dogTraits,
+        buildAudioCallbacks(sound),
+        false,
+        mapId
+      );
+
+      engineRef.current = eng;
+      cameraRef.current = {
+        centerX: eng.hunter.pos.x,
+        centerY: eng.hunter.pos.y,
+        pxPerMeter: 0.58,
+      };
+      sound.updateAmbience(weather.windSpeedMs, weather.rainIntensity);
+      setLastInspection(null);
+      setLastShotBanner(null);
+      setReplayMode(false);
+      setShowSummaryModal(false);
+      setTick((t) => t + 1);
+    },
+    [buildAudioCallbacks]
+  );
+
+  // Palauta kesken jäänyt jahti automaattisesti sivun uudelleenlatauksen tai välilehden heräämisen jälkeen
+  useEffect(() => {
+    if (!soundRef.current) {
+      soundRef.current = new SoundEngine();
+    }
+    if (!rendererRef.current) {
+      rendererRef.current = new MapRenderer();
+    }
+
+    let restored = false;
+    try {
+      const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as SavedSession;
+        const maxAgeMs = 12 * 3600 * 1000;
+        if (
+          parsed &&
+          parsed.version === 1 &&
+          parsed.engineSnapshot &&
+          Date.now() - parsed.savedAtMs < maxAgeMs
+        ) {
+          const sound = soundRef.current;
+          const eng = SimulationEngine.fromSnapshot(parsed.engineSnapshot, buildAudioCallbacks(sound));
+          engineRef.current = eng;
+          cameraRef.current = parsed.camera ?? {
+            centerX: eng.hunter.pos.x,
+            centerY: eng.hunter.pos.y,
+            pxPerMeter: 0.58,
+          };
+          setSeed(eng.seed);
+          setSelectedMapId(eng.map.presetId);
+          setSelectedWeather(eng.weather);
+          setParams(eng.params);
+          setSpeed(parsed.speed ?? 1);
+          setDevMode(Boolean(parsed.devMode));
+          setRightTab(parsed.rightTab ?? 'TUTKA');
+          setReplayMode(Boolean(parsed.replayMode));
+          setShowSummaryModal(Boolean(parsed.showSummaryModal));
+
+          const restoredDogId =
+            parsed.activeHuntDogId ?? eng.dog.traits.id ?? kennelRef.current.selectedDogId;
+          activeHuntDogIdRef.current = restoredDogId;
+          hasRecordedDayRef.current = Boolean(parsed.dayRecordedToKennel);
+          const restoredImps = Array.isArray(parsed.lastDayImprovements)
+            ? parsed.lastDayImprovements
+            : [];
+          dayImprovementsRef.current = restoredImps;
+          setDayImprovementsFi(restoredImps);
+          const restoredShort = Boolean(parsed.lastDayTooShort);
+          dayTooShortRef.current = restoredShort;
+          setDayTooShortForProgression(restoredShort);
+          const restoredScenario = Boolean(parsed.isTestScenario);
+          isTestScenarioRef.current = restoredScenario;
+          setIsTestScenario(restoredScenario);
+
+          setHasActiveHunt(true);
+          setShowStartModal(false);
+          sound.updateAmbience(eng.weather.windSpeedMs, eng.weather.rainIntensity);
+          setTick((t) => t + 1);
+          restored = true;
+        }
+      }
+    } catch {
+      try {
+        window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      } catch {
+        // Ei toimenpiteitä
+      }
+    }
+
+    if (!restored) {
+      const initialDog =
+        kennelRef.current.dogs.find((d) => d.id === kennelRef.current.selectedDogId) ??
+        kennelRef.current.dogs[0];
+      activeHuntDogIdRef.current = initialDog.id;
+      createNewEngine(seed, selectedWeather, params, initialDog.traits, selectedMapId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Tallenna jahti automaattisesti ennen sivun sulkemista tai taustalle siirtymistä
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        saveSession();
+      }
+    };
+    const handleUnload = () => {
+      saveSession();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', handleUnload);
+    window.addEventListener('beforeunload', handleUnload);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', handleUnload);
+      window.removeEventListener('beforeunload', handleUnload);
+    };
+  }, [saveSession]);
+
+  // Pääsilmukka: riippumaton ruudunpäivitysnopeudesta kiinteällä aika-askeleella
+  useEffect(() => {
+    let rafId = 0;
+    let lastPerf = performance.now();
+    let simAccumulator = 0;
+    let uiTimer = 0;
+    let saveTimer = 0;
+
+    const loop = (now: number) => {
+      const frameDt = Math.min(0.1, Math.max(0, (now - lastPerf) / 1000));
+      lastPerf = now;
+
+      const engine = engineRef.current;
+      const renderer = rendererRef.current;
+      const canvas = canvasRef.current;
+
+      try {
+        if (engine && !showStartModal && !engine.isDayEnded && speedRef.current > 0) {
+          simAccumulator += frameDt * speedRef.current;
+          let steps = 0;
+          const maxStepsPerFrame = 80;
+
+          while (simAccumulator >= FIXED_SIM_DT && steps < maxStepsPerFrame) {
+            engine.step(FIXED_SIM_DT);
+            simAccumulator -= FIXED_SIM_DT;
+            steps++;
+          }
+
+          if (engine.activeEncounter && speedRef.current > 1) {
+            setSpeed(1);
+            engine.consumeAutoSlowdownRequest();
+          } else if (engine.consumeAutoSlowdownRequest() && speedRef.current > 2) {
+            setSpeed(1);
+          }
+
+          if (engine.isDayEnded) {
+            finalizeHuntDayInKennel(engine);
+            setSpeed(0);
+            speedRef.current = 0;
+            setShowSummaryModal(true);
+            showSummaryRef.current = true;
+            saveSession();
+          }
+        }
+
+        if (engine && renderer && canvas) {
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            const dpr = window.devicePixelRatio || 1;
+            const rect = canvas.getBoundingClientRect();
+            const targetW = Math.max(1, Math.floor(rect.width * dpr));
+            const targetH = Math.max(1, Math.floor(rect.height * dpr));
+            if (canvas.width !== targetW || canvas.height !== targetH) {
+              canvas.width = targetW;
+              canvas.height = targetH;
+            }
+            ctx.save();
+            ctx.scale(dpr, dpr);
+            renderer.render(ctx, rect.width, rect.height, engine, cameraRef.current, {
+              devMode: devModeRef.current,
+              replayMode: replayModeRef.current,
+              showScentOverlay: showScentRef.current,
+              showHareRanges: showRangesRef.current,
+              passPreview: passPreviewRef.current,
+              activeEncounterHareId: engine.activeEncounter?.hareId ?? null,
+              lang: langRef.current,
+            });
+            ctx.restore();
+          }
+        }
+      } catch (err) {
+        console.error('Simulaatiosilmukan virhe:', err);
+      }
+
+      uiTimer += frameDt;
+      if (uiTimer >= 0.1) {
+        uiTimer = 0;
+        setTick((t) => (t + 1) % 1000000);
+      }
+
+      saveTimer += frameDt;
+      if (saveTimer >= 3.0) {
+        saveTimer = 0;
+        saveSession();
+      }
+
+      rafId = requestAnimationFrame(loop);
+    };
+
+    rafId = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(rafId);
+  }, [showStartModal, saveSession, finalizeHuntDayInKennel]);
+
+  const screenToWorld = (clientX: number, clientY: number): Vec2 | null => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    const cam = cameraRef.current;
+    return {
+      x: cam.centerX + (sx - rect.width / 2) / cam.pxPerMeter,
+      y: cam.centerY + (sy - rect.height / 2) / cam.pxPerMeter,
+    };
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    soundRef.current?.init();
+    dragRef.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      camStartX: cameraRef.current.centerX,
+      camStartY: cameraRef.current.centerY,
+      moved: false,
+    };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const engine = engineRef.current;
+    if (engine) {
+      const worldPt = screenToWorld(e.clientX, e.clientY);
+      if (worldPt && worldPt.x >= 0 && worldPt.x <= WORLD_SIZE_M && worldPt.y >= 0 && worldPt.y <= WORLD_SIZE_M) {
+        const assessment = engine.map.assessTerrainSpot(worldPt);
+        setHoverInfo({
+          terrainFi: assessment.terrainNameFi,
+          elevM: assessment.elevationM,
+          x: Math.round(worldPt.x),
+          y: Math.round(worldPt.y),
+          assessment,
+        });
+        passPreviewRef.current =
+          mapTool === 'PASSI' ? { pos: worldPt, visibilityRangeM: assessment.visibilityRangeM } : null;
+      } else {
+        setHoverInfo(null);
+        passPreviewRef.current = null;
+      }
+    }
+
+    if (!dragRef.current.active) return;
+    const dx = e.clientX - dragRef.current.startX;
+    const dy = e.clientY - dragRef.current.startY;
+    if (Math.hypot(dx, dy) > 5) {
+      dragRef.current.moved = true;
+    }
+    if (dragRef.current.moved) {
+      const cam = cameraRef.current;
+      cam.centerX = Math.max(0, Math.min(WORLD_SIZE_M, dragRef.current.camStartX - dx / cam.pxPerMeter));
+      cam.centerY = Math.max(0, Math.min(WORLD_SIZE_M, dragRef.current.camStartY - dy / cam.pxPerMeter));
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const wasMoved = dragRef.current.moved;
+    dragRef.current.active = false;
+    if (wasMoved || showStartModal || replayMode) return;
+
+    const engine = engineRef.current;
+    if (!engine || engine.isDayEnded) return;
+    const pt = screenToWorld(e.clientX, e.clientY);
+    if (!pt || pt.x < 0 || pt.x > WORLD_SIZE_M || pt.y < 0 || pt.y > WORLD_SIZE_M) return;
+
+    if (mapTool === 'LIIKU') {
+      engine.moveHunterTo(pt);
+    } else if (mapTool === 'PASSI') {
+      engine.addPassSpot(pt);
+      passPreviewRef.current = null;
+      setMapTool('LIIKU');
+    } else if (mapTool === 'MERKINTA') {
+      engine.addCustomMarker(pt, 'Merkintä', `Karttapiste ${Math.round(pt.x)}, ${Math.round(pt.y)}`);
+    }
+    setTick((t) => t + 1);
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const cam = cameraRef.current;
+
+    const worldBeforeX = cam.centerX + (sx - rect.width / 2) / cam.pxPerMeter;
+    const worldBeforeY = cam.centerY + (sy - rect.height / 2) / cam.pxPerMeter;
+
+    const factor = e.deltaY < 0 ? 1.16 : 0.86;
+    const nextZoom = Math.max(0.22, Math.min(2.6, cam.pxPerMeter * factor));
+    cam.pxPerMeter = nextZoom;
+
+    cam.centerX = worldBeforeX - (sx - rect.width / 2) / nextZoom;
+    cam.centerY = worldBeforeY - (sy - rect.height / 2) / nextZoom;
+  };
+
+  const zoomBy = (factor: number) => {
+    const cam = cameraRef.current;
+    cam.pxPerMeter = Math.max(0.22, Math.min(2.6, cam.pxPerMeter * factor));
+  };
+
+  const centerOnHunter = () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    cameraRef.current.centerX = engine.hunter.pos.x;
+    cameraRef.current.centerY = engine.hunter.pos.y;
+  };
+
+  const centerOnDogGps = () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    cameraRef.current.centerX = engine.dog.gpsPos.x;
+    cameraRef.current.centerY = engine.dog.gpsPos.y;
+  };
+
+  const handleStartGame = () => {
+    soundRef.current?.init();
+    const curKennel = kennelRef.current;
+    const selectedKennelDog =
+      curKennel.dogs.find((d) => d.id === curKennel.selectedDogId) ?? curKennel.dogs[0];
+    activeHuntDogIdRef.current = selectedKennelDog.id;
+    hasRecordedDayRef.current = false;
+    isTestScenarioRef.current = false;
+    setIsTestScenario(false);
+    dayImprovementsRef.current = [];
+    setDayImprovementsFi([]);
+    dayTooShortRef.current = false;
+    setDayTooShortForProgression(false);
+
+    createNewEngine(seed, selectedWeather, params, selectedKennelDog.traits, selectedMapId);
+    hasActiveHuntRef.current = true;
+    setHasActiveHunt(true);
+    setShowStartModal(false);
+    setSpeed(1);
+    speedRef.current = 1;
+    window.setTimeout(() => saveSession(), 0);
+  };
+
+  const handleToggleSound = () => {
+    soundRef.current?.init();
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    soundRef.current?.setEnabled(next);
+  };
+
+  const handleUpdateParams = (next: SimulationParams) => {
+    setParams(next);
+    if (engineRef.current) {
+      engineRef.current.params = { ...next };
+      saveSession();
+    }
+  };
+
+  const handleLoadScenario = (id: TestScenarioId) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    soundRef.current?.init();
+    hasRecordedDayRef.current = false;
+    isTestScenarioRef.current = true;
+    setIsTestScenario(true);
+    dayImprovementsRef.current = [];
+    setDayImprovementsFi([]);
+    dayTooShortRef.current = false;
+    setDayTooShortForProgression(false);
+
+    engine.loadScenario(id);
+    cameraRef.current.centerX = engine.dog.pos.x;
+    cameraRef.current.centerY = engine.dog.pos.y;
+    cameraRef.current.pxPerMeter = 1.05;
+    setLastShotBanner(null);
+    hasActiveHuntRef.current = true;
+    setHasActiveHunt(true);
+    setSpeed(1);
+    speedRef.current = 1;
+    setTick((t) => t + 1);
+    window.setTimeout(() => saveSession(), 0);
+  };
+
+  useEffect(() => {
+    if (!lastShotBanner) return;
+    const timer = window.setTimeout(() => setLastShotBanner(null), 7000);
+    return () => window.clearTimeout(timer);
+  }, [lastShotBanner]);
+
+  const engine = engineRef.current;
+  const dog = engine?.dog;
+  const hunter = engine?.hunter;
+
+  // Laske GPS-suuntima, liikesuunta ja etäisyys koiraan (käyttää GPS-koordinaatteja, ei todellista sijaintia!)
+  let dogGpsDistM = 0;
+  let dogCompassFi = '—';
+  let dogMoveSummaryFi = 'Paikallaan';
+  let gpsPingAgeSec = 0;
+  let lastHeardBarkSec: number | null = null;
+  let latestBarkRate = 0;
+
+  if (engine && dog && hunter) {
+    const dx = dog.gpsPos.x - hunter.pos.x;
+    const dy = dog.gpsPos.y - hunter.pos.y;
+    dogGpsDistM = Math.hypot(dx, dy);
+    const deg = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
+    const dirs = ['Idässä', 'Kaakossa', 'Etelässä', 'Lounaassa', 'Lännessä', 'Luoteessa', 'Pohjoisessa', 'Koillisessa'];
+    dogCompassFi = dogGpsDistM < 15 ? 'Vieressä' : dirs[Math.round(deg / 45) % 8];
+    gpsPingAgeSec = Math.max(0, Math.round(engine.timeSec - dog.gpsLastPingSec));
+    if (dog.lastBarkTimeSec > 0) {
+      lastHeardBarkSec = Math.max(0, Math.round(engine.timeSec - dog.lastBarkTimeSec));
+    }
+    const lastGpsPt = dog.gpsTrack[dog.gpsTrack.length - 1];
+    latestBarkRate = lastGpsPt ? Math.round(lastGpsPt.barkRate) : 0;
+
+    if (dog.mode === 'KYTKETTYNA') {
+      dogMoveSummaryFi = 'Kytkettynä';
+    } else if (dog.gpsTrack.length >= 2) {
+      const refIdx = Math.max(0, dog.gpsTrack.length - 4);
+      const refPt = dog.gpsTrack[refIdx];
+      const curPt = dog.gpsTrack[dog.gpsTrack.length - 1];
+      const moveDx = curPt.x - refPt.x;
+      const moveDy = curPt.y - refPt.y;
+      const moveDist = Math.hypot(moveDx, moveDy);
+      if (moveDist < 10) {
+        dogMoveSummaryFi = dog.gpsSpeedMs > 1.2 ? 'Pyörii paikallaan' : 'Paikallaan';
+      } else {
+        const mDeg = ((Math.atan2(moveDy, moveDx) * 180) / Math.PI + 360) % 360;
+        const moveDirs = ['itään', 'kaakkoon', 'etelään', 'lounaaseen', 'länteen', 'luoteeseen', 'pohjoiseen', 'koilliseen'];
+        dogMoveSummaryFi = `Suunta ${moveDirs[Math.round(mDeg / 45) % 8]}`;
+      }
+    }
+  }
+
+  const trueDogDistM = engine && dog && hunter ? Math.hypot(dog.pos.x - hunter.pos.x, dog.pos.y - hunter.pos.y) : 0;
+  const canLeash = dog ? dog.mode !== 'KYTKETTYNA' && trueDogDistM <= 28 : false;
+
+  const publicLogs = engine ? engine.logs.filter((l) => !l.devOnly).slice(0, 20) : [];
+
+  return (
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#ECEEE9] text-[#1A201C]">
+      {/* Ylätunniste: Rauhallinen 3-vyöhykkeinen hallintapalkki */}
+      <header className="flex h-14 shrink-0 items-center justify-between gap-6 border-b border-[#D4D9D2] bg-[#FAFBF9] px-5">
+        {/* Vyöhyke 1: Nimi + olosuhdetieto */}
+        <div className="flex items-baseline gap-4 min-w-0">
+          <span className="font-display text-lg font-bold tracking-tight text-[#1A201C] whitespace-nowrap shrink-0">
+            Ajossa
+          </span>
+          {engine && (
+            <span className="hidden lg:inline-block truncate text-xs text-[#5A655E]">
+              {t.headerConditions(
+                engine.map.presetNameFi,
+                getWeatherNameFromFi(engine.weather.nameFi, lang),
+                engine.weather.temperatureC > 0 ? `+${engine.weather.temperatureC}` : String(engine.weather.temperatureC),
+                getWindDirectionLoc(engine.weather.windDirRad, lang),
+                engine.weather.windSpeedMs.toFixed(1),
+                formatDurationLoc(engine.getRemainingDaylightSec(), lang)
+              )}
+            </span>
+          )}
+        </div>
+
+        {/* Vyöhyke 2: Kello ja ajan nopeus */}
+        <div className="flex items-center gap-3 shrink-0">
+          <div className="font-mono text-base font-semibold text-[#1A201C] whitespace-nowrap">
+            {engine ? formatClockTime(engine.timeSec) : '07:45'}
+          </div>
+          <div className="flex items-center gap-0.5 rounded-lg border border-[#D4D9D2] bg-[#EFF2ED] p-0.5">
+            {SPEED_OPTIONS.map((opt) => {
+              const active = speed === opt;
+              return (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => {
+                    soundRef.current?.init();
+                    setSpeed(opt);
+                    speedRef.current = opt;
+                    saveSession();
+                  }}
+                  className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-mono text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-[#2F5233] text-white'
+                      : 'text-[#434D46] hover:bg-white/70 hover:text-[#1A201C]'
+                  }`}
+                >
+                  {opt === 0 ? (
+                    <>
+                      <Pause className="h-3 w-3" />
+                      <span>{t.pauseLabel}</span>
+                    </>
+                  ) : (
+                    <>
+                      {opt === 1 && <Play className="h-3 w-3" />}
+                      <span>{opt}×</span>
+                    </>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Vyöhyke 3: Kieli, koiratarha, ääni, kehittäjätila ja päivän lopetus */}
+        <div className="flex items-center gap-2 shrink-0">
+          <LanguageSwitcher compact />
+
+          <button
+            type="button"
+            onClick={() => setShowKennelModal(true)}
+            title={t.kennelDiaryHeaderTitle}
+            className="flex items-center gap-1.5 rounded-lg border border-[#D4D9D2] bg-white px-3 py-1.5 text-xs font-medium text-[#28312B] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap shrink-0"
+          >
+            <BookOpen className="h-3.5 w-3.5 text-[#2F5233]" />
+            <span className="hidden md:inline">{t.kennelDiaryHeaderBtn}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleSound}
+            title={soundEnabled ? t.muteTitle : t.unmuteTitle}
+            className="flex items-center gap-1.5 rounded-lg border border-[#D4D9D2] bg-white px-3 py-1.5 text-xs font-medium text-[#28312B] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap shrink-0"
+          >
+            {soundEnabled ? <Volume2 className="h-3.5 w-3.5 text-[#2F5233]" /> : <VolumeX className="h-3.5 w-3.5 text-[#7A847D]" />}
+            <span className="hidden sm:inline">{soundEnabled ? t.soundOn : t.soundMuted}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !devMode;
+              setDevMode(next);
+              setRightTab(next ? 'KEHITYS' : 'TUTKA');
+            }}
+            className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              devMode
+                ? 'border-[#1E40AF] bg-[#EFF6FF] text-[#1E3A8A]'
+                : 'border-[#D4D9D2] bg-white text-[#28312B] hover:bg-[#F2F4F0]'
+            }`}
+          >
+            <Wrench className="h-3.5 w-3.5" />
+            <span>{t.devModeBtn}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (!engine) return;
+              engine.endDay();
+              finalizeHuntDayInKennel(engine);
+              setSpeed(0);
+              speedRef.current = 0;
+              setShowSummaryModal(true);
+              showSummaryRef.current = true;
+              saveSession();
+            }}
+            className="rounded-lg bg-[#28312B] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1A201C] whitespace-nowrap shrink-0"
+          >
+            {t.endDayBtn}
+          </button>
+        </div>
+      </header>
+
+      {/* Päänäkymä: Maastokartta + Koiratutkapaneeli */}
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        {/* Vasen: Topografinen kartta-canvas */}
+        <div ref={containerRef} className="relative min-h-[320px] flex-1 overflow-hidden bg-[#E5E8E2]">
+          <canvas
+            ref={canvasRef}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerLeave={() => {
+              dragRef.current.active = false;
+              passPreviewRef.current = null;
+              setHoverInfo(null);
+            }}
+            onWheel={handleWheel}
+            className="h-full w-full cursor-crosshair touch-none block"
+          />
+
+          {/* Kartan zoomaus- ja keskityspainikkeet */}
+          <div className="absolute right-4 top-4 flex flex-col gap-1.5">
+            <button
+              type="button"
+              onClick={() => zoomBy(1.25)}
+              title={t.zoomInTitle}
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#C8CEC6] bg-white/95 text-[#1A201C] shadow-xs hover:bg-white"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => zoomBy(0.8)}
+              title={t.zoomOutTitle}
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#C8CEC6] bg-white/95 text-[#1A201C] shadow-xs hover:bg-white"
+            >
+              <Minus className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={centerOnHunter}
+              title={t.centerHunterTitle}
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#C8CEC6] bg-white/95 text-[#1D4ED8] shadow-xs hover:bg-white"
+            >
+              <Crosshair className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={centerOnDogGps}
+              title={t.centerDogGpsTitle}
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#C8CEC6] bg-white/95 text-[#DC2626] shadow-xs hover:bg-white"
+            >
+              <Radio className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* Ampumatilanne ja laukauksen tulos */}
+          {engine?.activeEncounter && !replayMode && !engine.isDayEnded && (
+            <EncounterOverlay
+              encounter={engine.activeEncounter}
+              currentTimeSec={engine.timeSec}
+              onShoot={() => {
+                soundRef.current?.init();
+                const rec = engine.fireShot();
+                if (rec) {
+                  setLastShotBanner(rec);
+                }
+                setTick((t) => t + 1);
+                saveSession();
+              }}
+              onLetPass={() => {
+                engine.letHarePass();
+                setTick((t) => t + 1);
+                saveSession();
+              }}
+            />
+          )}
+
+          {!engine?.activeEncounter && lastShotBanner && !replayMode && (
+            <div
+              className={`absolute left-1/2 top-4 z-20 flex w-[min(92vw,390px)] -translate-x-1/2 items-start justify-between gap-3 rounded-lg border px-4 py-2.5 text-xs shadow-md ${
+                lastShotBanner.outcome === 'KAATO'
+                  ? 'border-[#15803D]/40 bg-[#F0FDF4] text-[#14532D]'
+                  : lastShotBanner.outcome === 'HAAVAKKO'
+                  ? 'border-[#D97706]/45 bg-[#FFFBEB] text-[#78350F]'
+                  : 'border-[#C8CEC6] bg-white/95 text-[#28312B]'
+              }`}
+            >
+              <span className="font-medium leading-relaxed">{translateSimText(lastShotBanner.messageFi, lang)}</span>
+              <button
+                type="button"
+                onClick={() => setLastShotBanner(null)}
+                className="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100"
+                title={t.closeBtn}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Jälkianalyysipalkki päivän päätyttyä */}
+          {replayMode && (
+            <div className="absolute left-4 top-4 flex flex-wrap items-center gap-3 rounded-lg border border-[#C8CEC6] bg-white/95 px-4 py-2.5 text-xs shadow-sm">
+              <span className="font-semibold text-[#1A201C]">{t.replayBarTitle}</span>
+              <span className="text-[#7C3AED] font-medium">{t.replayHares}</span>
+              <span className="text-[#DC2626] font-medium">{t.replayDog}</span>
+              <span className="text-[#1D4ED8] font-medium">{t.replayHunter}</span>
+              <button
+                type="button"
+                onClick={() => setShowSummaryModal(true)}
+                className="ml-2 rounded border border-[#D4D9D2] bg-[#FAFBF9] px-2.5 py-1 font-semibold text-[#1A201C] hover:bg-[#EFF2ED]"
+              >
+                {t.showSummaryBtn}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowStartModal(true)}
+                className="rounded bg-[#2F5233] px-2.5 py-1 font-semibold text-white hover:bg-[#254229]"
+              >
+                {t.newDayBtn}
+              </button>
+            </div>
+          )}
+
+          {/* Maastotieto ja passi-arvio kursorin alla */}
+          {hoverInfo && (() => {
+            const locAss = getPassAssessmentLoc(hoverInfo.assessment, lang);
+            return (
+              <div className="pointer-events-none absolute bottom-4 right-4 max-w-xs rounded-md border border-[#C8CEC6] bg-white/92 px-3 py-1.5 text-xs text-[#28312B] shadow-xs">
+                <div>
+                  <span className="font-semibold">{getTerrainNameLoc(hoverInfo.assessment.terrain, lang)}</span>
+                  <span className="mx-1.5 text-[#9AA49D]">·</span>
+                  <span className="font-mono tabular-nums">{hoverInfo.elevM} {t.elevUnit}</span>
+                </div>
+                {mapTool === 'PASSI' && (
+                  <div className="mt-0.5 text-[11px] text-[#78350F]">
+                    {t.hoverPassPrefix} ~{hoverInfo.assessment.visibilityRangeM} m · {locAss.soundLabel.toLowerCase()}
+                    {locAss.nearCorridorLabel ? ` · ${locAss.nearCorridorLabel.toLowerCase()}` : ''}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+
+        {/* Oikea sivupalkki: Koiratutka, metsästäjän komennot ja loki */}
+        <aside className="flex max-h-[45dvh] w-full shrink-0 flex-col border-t border-[#D4D9D2] bg-[#F7F8F5] md:max-h-none md:w-[376px] md:border-l md:border-t-0">
+          {devMode && (
+            <div className="grid grid-cols-2 border-b border-[#D4D9D2] bg-[#EFF2ED] p-1">
+              <button
+                type="button"
+                onClick={() => setRightTab('TUTKA')}
+                className={`rounded-md py-1.5 text-xs font-semibold transition-colors ${
+                  rightTab === 'TUTKA' ? 'bg-white text-[#1A201C] shadow-xs' : 'text-[#5A655E] hover:text-[#1A201C]'
+                }`}
+              >
+                {t.tabRadarControls}
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab('KEHITYS')}
+                className={`rounded-md py-1.5 text-xs font-semibold transition-colors ${
+                  rightTab === 'KEHITYS' ? 'bg-white text-[#1E3A8A] shadow-xs' : 'text-[#5A655E] hover:text-[#1A201C]'
+                }`}
+              >
+                {t.tabDevView}
+              </button>
+            </div>
+          )}
+
+          <div className="flex-1 space-y-4 overflow-y-auto p-4">
+            {devMode && rightTab === 'KEHITYS' && engine ? (
+              <DeveloperPanel
+                engine={engine}
+                params={params}
+                onUpdateParams={handleUpdateParams}
+                showScentOverlay={showScentOverlay}
+                onToggleScentOverlay={setShowScentOverlay}
+                showHareRanges={showHareRanges}
+                onToggleHareRanges={setShowHareRanges}
+                onLoadScenario={handleLoadScenario}
+              />
+            ) : (
+              <>
+                {/* 1. GPS-koiratutka */}
+                <section className="rounded-lg border border-[#D4D9D2] bg-white p-3.5">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <h2 className="font-display text-sm font-bold text-[#1A201C]">
+                      {t.dogRadarTitle(dog?.traits.name ?? 'Reki')}
+                    </h2>
+                    <span className="text-xs font-medium text-[#4C5850]">
+                      {dog?.mode === 'KYTKETTYNA' ? t.dogLeashed : t.dogLoose}
+                    </span>
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5 border-t border-[#ECEFE9] pt-3 text-xs">
+                    <div>
+                      <div className="text-[#5A655E]">{t.gpsDistance}</div>
+                      <div className="mt-0.5 font-mono text-sm font-semibold text-[#1A201C]">
+                        {dogGpsDistM >= 1000
+                          ? `${(dogGpsDistM / 1000).toFixed(2)} km`
+                          : `${Math.round(dogGpsDistM)} m`}
+                      </div>
+                      <div className="text-[11px] text-[#66726A]">{getCompassAtLoc(dogCompassFi, lang)}</div>
+                    </div>
+
+                    <div>
+                      <div className="text-[#5A655E]">{t.gpsSpeed}</div>
+                      <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[#1A201C]">
+                        {dog ? (dog.gpsSpeedMs * 3.6).toFixed(1) : '0.0'} km/h
+                      </div>
+                      <div className="text-[11px] text-[#66726A]">
+                        {getMoveDirectionLoc(dogMoveSummaryFi, lang)} · {gpsPingAgeSec} s
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[#5A655E]">{t.barkInfo}</div>
+                      <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[#1A201C]">
+                        {latestBarkRate > 0 ? `${latestBarkRate} ${t.barkRateUnit}` : t.silent}
+                      </div>
+                      <div className="text-[11px] text-[#66726A]">
+                        {lastHeardBarkSec !== null ? t.lastBarkAgo(lastHeardBarkSec) : t.noBarks}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[#5A655E]">{t.dogDistanceTraveled}</div>
+                      <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[#1A201C]">
+                        {engine ? (engine.getDaySummary().dogDistanceM / 1000).toFixed(2) : '0.00'} km
+                      </div>
+                      <div className="text-[11px] text-[#66726A]">
+                        {t.hunterDistance(hunter ? (hunter.totalDistanceM / 1000).toFixed(2) : '0.00')}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[#5A655E]">{t.barkingDriveMinutes}</div>
+                      <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[#2F5233]">
+                        {engine ? formatDurationLoc(engine.getDaySummary().barkingDriveTimeSec, lang) : '0 min'}
+                      </div>
+                      <div className="text-[11px] text-[#66726A]">
+                        {t.jumpsCountSub(engine ? engine.getDaySummary().jumpsCount : 0)}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[#5A655E]">{t.dogBarksTotal}</div>
+                      <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[#1A201C]">
+                        {t.barksUnit(engine ? engine.getDaySummary().totalBarks : 0)}
+                      </div>
+                      <div className="text-[11px] text-[#66726A]">
+                        {t.accumulatedBarkTime}
+                      </div>
+                    </div>
+                  </div>
+
+                  {engine && dog && (
+                    <BarkTimeline gpsTrack={dog.gpsTrack} currentTimeSec={engine.timeSec} />
+                  )}
+                </section>
+
+                {/* 2. Koiran hallinta ja metsästäjän toimet */}
+                <section className="rounded-lg border border-[#D4D9D2] bg-white p-3.5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-display text-sm font-bold text-[#1A201C]">
+                      {t.fieldActionsTitle}
+                    </h2>
+                    <span className="font-mono text-[11px] text-[#5A655E]">
+                      {hunter?.targetPos ? t.hunterMoving : t.hunterStill}
+                    </span>
+                  </div>
+
+                  {/* Kartan klikkaustyökalu */}
+                  <div>
+                    <div className="mb-1.5 text-[11px] font-medium text-[#5A655E]">{t.mapClickActionLabel}</div>
+                    <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#EFF2ED] p-1">
+                      <button
+                        type="button"
+                        onClick={() => setMapTool('LIIKU')}
+                        className={`flex items-center justify-center gap-1 rounded-md py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                          mapTool === 'LIIKU' ? 'bg-white text-[#1A201C] shadow-xs' : 'text-[#5A655E] hover:text-[#1A201C]'
+                        }`}
+                      >
+                        <Compass className="h-3.5 w-3.5" />
+                        <span>{t.toolMove}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMapTool('PASSI')}
+                        className={`flex items-center justify-center gap-1 rounded-md py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                          mapTool === 'PASSI' ? 'bg-white text-[#1A201C] shadow-xs' : 'text-[#5A655E] hover:text-[#1A201C]'
+                        }`}
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>{t.toolPass}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMapTool('MERKINTA')}
+                        className={`flex items-center justify-center gap-1 rounded-md py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                          mapTool === 'MERKINTA' ? 'bg-white text-[#1A201C] shadow-xs' : 'text-[#5A655E] hover:text-[#1A201C]'
+                        }`}
+                      >
+                        <MapPin className="h-3.5 w-3.5" />
+                        <span>{t.toolMarker}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Koirakomennot */}
+                  <div className="grid grid-cols-2 gap-2">
+                    {dog?.mode === 'KYTKETTYNA' ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundRef.current?.init();
+                          engine?.releaseDog();
+                          setTick((t) => t + 1);
+                          saveSession();
+                        }}
+                        className="col-span-2 rounded-lg bg-[#2F5233] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#254229] whitespace-nowrap"
+                      >
+                        {t.releaseDogBtn}
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            engine?.recallDog();
+                            setTick((t) => t + 1);
+                            saveSession();
+                          }}
+                          className="rounded-lg border border-[#C6CDC4] bg-white px-3 py-2 text-xs font-semibold text-[#1A201C] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap"
+                        >
+                          {dog?.recallOrdered ? t.recallAgainBtn : t.recallDogBtn}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canLeash}
+                          onClick={() => {
+                            engine?.leashDog();
+                            setTick((t) => t + 1);
+                            saveSession();
+                          }}
+                          className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                            canLeash
+                              ? 'bg-[#2F5233] text-white hover:bg-[#254229]'
+                              : 'cursor-not-allowed border border-[#E3E7E1] bg-[#F4F5F2] text-[#9AA49D]'
+                          }`}
+                        >
+                          {t.leashDogBtn(canLeash)}
+                        </button>
+                      </>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!engine) return;
+                        const res = engine.inspectTracks();
+                        setLastInspection(res);
+                        setTick((t) => t + 1);
+                      }}
+                      className="flex items-center justify-center gap-1.5 rounded-lg border border-[#C6CDC4] bg-white px-3 py-2 text-xs font-semibold text-[#1A201C] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap"
+                    >
+                      <Footprints className="h-3.5 w-3.5 text-[#0F766E]" />
+                      <span>{t.inspectTracksBtn}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!hunter?.targetPos}
+                      onClick={() => {
+                        engine?.stopHunter();
+                        setTick((t) => t + 1);
+                      }}
+                      className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        hunter?.targetPos
+                          ? 'border border-[#C6CDC4] bg-white text-[#1A201C] hover:bg-[#F2F4F0]'
+                          : 'cursor-not-allowed border border-[#E3E7E1] bg-[#F4F5F2] text-[#9AA49D]'
+                      }`}
+                    >
+                      {t.holdStillBtn}
+                    </button>
+                  </div>
+
+                  {/* Viimeisin jälkitutkimus */}
+                  {lastInspection && (() => {
+                    const inspLoc = getTrackInspectionLoc(lastInspection, lang);
+                    return (
+                      <div className="rounded-md border border-[#E1E5DF] bg-[#FAFBF9] p-2.5 text-xs">
+                        <div className="font-semibold text-[#1A201C]">
+                          {t.trackSightingTitle} · {formatClockTime(lastInspection.timeSec)}
+                        </div>
+                        <p className="mt-0.5 text-[#434D46]">{inspLoc.summary}</p>
+                        {lastInspection.found && (
+                          <p className="mt-0.5 font-medium text-[#0F766E]">
+                            {inspLoc.freshnessLabel} · {inspLoc.directionHint}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </section>
+
+                {/* 3. Passipaikat */}
+                {engine && engine.passSpots.length > 0 && (
+                  <section className="rounded-lg border border-[#D4D9D2] bg-white p-3.5">
+                    <h2 className="font-display text-sm font-bold text-[#1A201C]">
+                      {t.passSpotsTitle(engine.passSpots.length)}
+                    </h2>
+                    <div className="mt-2 space-y-1.5">
+                      {engine.passSpots.map((p) => {
+                        const dist = hunter ? Math.round(Math.hypot(p.pos.x - hunter.pos.x, p.pos.y - hunter.pos.y)) : 0;
+                        const active = hunter?.activePassId === p.id;
+                        const assLoc = getPassAssessmentLoc(p.assessment, lang);
+                        return (
+                          <div
+                            key={p.id}
+                            className={`flex items-start justify-between gap-2 rounded-md border px-2.5 py-2 text-xs transition-colors ${
+                              active
+                                ? 'border-[#D97706] bg-[#FFFBEB] text-[#78350F]'
+                                : 'border-[#E1E5DF] bg-[#FAFBF9] text-[#28312B] hover:border-[#BFC7BD]'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                engine.selectAndMoveToPass(p.id);
+                                setTick((t) => t + 1);
+                              }}
+                              className="min-w-0 flex-1 text-left"
+                            >
+                              <div className="flex items-baseline justify-between gap-2">
+                                <span className="font-semibold">{getPassNameLoc(p.name, lang)}</span>
+                                <span className="font-mono text-[11px] tabular-nums text-[#5A655E]">
+                                  {dist} m
+                                </span>
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-[#5A655E]">
+                                {assLoc.terrainName} · {t.passSightApprox(p.assessment.visibilityRangeM)}
+                                {assLoc.nearCorridorLabel
+                                  ? ` · ${assLoc.nearCorridorLabel.toLowerCase()}`
+                                  : ''}
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              title={t.removePassTitle}
+                              onClick={() => {
+                                engine.removePassSpot(p.id);
+                                setTick((t) => t + 1);
+                              }}
+                              className="mt-0.5 shrink-0 rounded p-0.5 text-[#7A847D] hover:bg-black/5 hover:text-[#1A201C]"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {/* 4. Metsästäjän havaintoloki (ei paljasta piilotettuja tietoja) */}
+                <section className="rounded-lg border border-[#D4D9D2] bg-white p-3.5">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-display text-sm font-bold text-[#1A201C]">{t.observationsTitle}</h2>
+                    <button
+                      type="button"
+                      onClick={() => setShowStartModal(true)}
+                      className="flex items-center gap-1 text-[11px] font-medium text-[#5A655E] hover:text-[#1A201C]"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>{t.newDayBtn}</span>
+                    </button>
+                  </div>
+                  <div className="mt-2 max-h-48 space-y-1.5 overflow-y-auto pr-1 text-xs">
+                    {publicLogs.length === 0 ? (
+                      <p className="text-[#66726A]">{t.noObservationsYet}</p>
+                    ) : (
+                      publicLogs.map((l) => (
+                        <div key={l.id} className="border-b border-[#F1F3F0] pb-1.5 last:border-0 last:pb-0">
+                          <span className="font-mono text-[11px] text-[#66726A]">
+                            {formatClockTime(l.timeSec)}
+                          </span>{' '}
+                          <span className="text-[#28312B]">{translateSimText(l.messageFi, lang)}</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </section>
+              </>
+            )}
+          </div>
+        </aside>
+      </div>
+
+      {showStartModal && (
+        <StartModal
+          seed={seed}
+          onSeedChange={setSeed}
+          selectedMapId={selectedMapId}
+          onMapChange={setSelectedMapId}
+          selectedWeatherId={selectedWeather.id}
+          onWeatherChange={setSelectedWeather}
+          kennel={kennel}
+          onUpdateKennel={updateKennel}
+          onStart={handleStartGame}
+          onResume={hasActiveHunt ? () => setShowStartModal(false) : undefined}
+        />
+      )}
+
+      {showKennelModal && (
+        <KennelModal
+          kennel={kennel}
+          onUpdateKennel={updateKennel}
+          onClose={() => setShowKennelModal(false)}
+        />
+      )}
+
+      {showSummaryModal && engine && (
+        <DaySummaryModal
+          summary={engine.getDaySummary()}
+          dogName={engine.dog.traits.name}
+          improvementsFi={dayImprovementsFi}
+          tooShortForProgression={dayTooShortForProgression}
+          isTestScenario={isTestScenario}
+          onInspectRoutes={() => {
+            setShowSummaryModal(false);
+            setReplayMode(true);
+          }}
+          onNewDay={() => {
+            setShowSummaryModal(false);
+            setReplayMode(false);
+            setShowStartModal(true);
+          }}
+        />
+      )}
+    </div>
+  );
+}

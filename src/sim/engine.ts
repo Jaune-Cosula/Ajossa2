@@ -1,0 +1,1198 @@
+import { createDog, DEFAULT_FINNISH_HOUND, stepDog } from './dogAi';
+import { createHares, HareThreatInput, stepHare } from './hareAi';
+import { SeededRandom } from './prng';
+import { ScentGrid } from './scent';
+import { WorldMap } from './terrain';
+import {
+  DaySummary,
+  DogState,
+  DogStateMode,
+  DogTraits,
+  EventLogEntry,
+  HareState,
+  HunterState,
+  HuntingEncounter,
+  MapMarker,
+  MapPresetId,
+  PassSpot,
+  ShotOutcomeKind,
+  ShotRecord,
+  SimulationParams,
+  TestScenarioId,
+  TrackInspectionResult,
+  Vec2,
+  WeatherPreset,
+} from './types';
+import { WEATHER_PRESETS } from './weather';
+
+export interface AudioCallbacks {
+  onBark?: (pos: Vec2, intensity: number, mode: DogStateMode, distToHunterM: number, bearingRad: number, attenuation: number) => void;
+  onHunterStep?: (terrainSpeedMult: number) => void;
+  onShot?: (outcome: ShotOutcomeKind) => void;
+}
+
+export const DEFAULT_SIM_PARAMS: SimulationParams = {
+  scentDecayRateMult: 1.0,
+  dogNoseSensitivityMult: 1.0,
+  hareBacktrackFreqMult: 1.0,
+  gpsIntervalSec: 8,
+  autoSlowdownOnDrive: true,
+  hareCount: 4,
+};
+
+/**
+ * Deterministinen kiinteän aika-askeleen (fixed-timestep) simulaatiomoottori.
+ * Täysin riippumaton grafiikan ruudunpäivitysnopeudesta.
+ */
+export class SimulationEngine {
+  seed: number;
+  rng: SeededRandom;
+  map: WorldMap;
+  scent: ScentGrid;
+  weather: WeatherPreset;
+  params: SimulationParams;
+
+  hares: HareState[] = [];
+  dog: DogState;
+  hunter: HunterState;
+  passSpots: PassSpot[] = [];
+  markers: MapMarker[] = [];
+  inspections: TrackInspectionResult[] = [];
+  logs: EventLogEntry[] = [];
+  activeEncounter: HuntingEncounter | null = null;
+  shotRecords: ShotRecord[] = [];
+
+  timeSec = 0; // sekunteina keskiyöstä
+  startTimeSec = 0;
+  isNightSimulated = false;
+  isDayEnded = false;
+
+  // Tilastot yhteenvetoa varten
+  private nextLogId = 1;
+  private stepCount = 0;
+  private pruneTimerSec = 0;
+  private stepAudioTimerSec = 0;
+  private stats = {
+    dogDistanceM: 0,
+    searchTimeSec: 0,
+    nightTrailTimeSec: 0,
+    driveTimeSec: 0,
+    barkingDriveTimeSec: 0,
+    lossTimeSec: 0,
+    jumpsCount: 0,
+    lossesCount: 0,
+    solvedLossesCount: 0,
+    hareSightingsCount: 0,
+    shotsFired: 0,
+    cleanKillsCount: 0,
+    woundedCount: 0,
+    harvestedCount: 0,
+  };
+
+  private audioCallbacks: AudioCallbacks;
+  private autoSlowdownRequested = false;
+
+  constructor(
+    seed = 194501,
+    weather: WeatherPreset = WEATHER_PRESETS[0],
+    params: SimulationParams = DEFAULT_SIM_PARAMS,
+    dogTraits: DogTraits = DEFAULT_FINNISH_HOUND,
+    audioCallbacks: AudioCallbacks = {},
+    skipInit = false,
+    mapId: MapPresetId = 'salokangas'
+  ) {
+    this.seed = seed;
+    this.rng = new SeededRandom(seed);
+    this.weather = { ...weather };
+    this.params = { ...params };
+    this.audioCallbacks = audioCallbacks;
+
+    this.map = new WorldMap(seed, mapId);
+    this.scent = new ScentGrid();
+
+    // Sijoita metsästäjä metsäautotien varteen aamulla
+    const startRoad = this.map.roads[0]?.points[Math.floor(this.map.roads[0].points.length * 0.45)] ?? {
+      x: 1320,
+      y: 1740,
+    };
+    this.hunter = {
+      pos: { ...startRoad },
+      targetPos: null,
+      heading: -Math.PI * 0.4,
+      speedMs: 0,
+      isWaiting: false,
+      totalDistanceM: 0,
+      path: [{ ...startRoad }],
+      activePassId: null,
+    };
+
+    this.dog = createDog(startRoad, dogTraits);
+    if (!skipInit) {
+      this.hares = createHares(this.map, this.rng, this.params.hareCount);
+      this.runNightPhase();
+    }
+  }
+
+  /**
+   * Simuloi yön (02:30 -> aamu) nopeutetusti ennen pelaajan saapumista,
+   * jotta maastossa on luonnolliset yöjäljet ja jänikset ovat makuulla.
+   */
+  private runNightPhase(): void {
+    const nightStartSec = 2 * 3600 + 30 * 60; // 02:30
+    const arrivalSec = Math.max(7 * 3600 + 45 * 60, (this.weather.sunriseMinutes + 12) * 60);
+
+    this.timeSec = nightStartSec;
+    const nightDt = 5.0; // 5 sekunnin deterministinen askel yösimulointiin
+
+    while (this.timeSec < arrivalSec) {
+      for (const h of this.hares) {
+        stepHare(h, {
+          dtSec: nightDt,
+          timeSec: this.timeSec,
+          isNightPhase: true,
+          map: this.map,
+          scent: this.scent,
+          weather: this.weather,
+          rng: this.rng,
+          threats: [],
+          backtrackFreqMult: this.params.hareBacktrackFreqMult,
+        });
+      }
+      this.timeSec += nightDt;
+    }
+
+    // Varmista että jänikset jäävät makuulle päivän alkaessa
+    for (const h of this.hares) {
+      if (h.behavior === 'YOLIKE') {
+        h.behavior = 'MAKUULLA';
+        h.speedMs = 0;
+      }
+    }
+
+    this.startTimeSec = this.timeSec;
+    this.isNightSimulated = true;
+    this.dog.gpsLastPingSec = this.timeSec;
+    this.dog.gpsPos = { ...this.dog.pos };
+    this.dog.gpsTrack = [{ x: this.dog.pos.x, y: this.dog.pos.y, timeSec: this.timeSec, barkRate: 0 }];
+
+    this.addLog(
+      'METSASTAJA',
+      `Saavuit metsästysalueelle (${this.map.presetNameFi}, ${this.weather.nameFi}). Koira on kytkettynä.`,
+      false
+    );
+  }
+
+  /**
+   * Lataa kehittäjätilan deterministisen testitilanteen.
+   */
+  loadScenario(scenarioId: TestScenarioId): void {
+    this.scent.clear();
+    this.passSpots = [];
+    this.markers = [];
+    this.inspections = [];
+    this.logs = [];
+    this.activeEncounter = null;
+    this.shotRecords = [];
+    this.isDayEnded = false;
+    this.stats = {
+      dogDistanceM: 0,
+      searchTimeSec: 0,
+      nightTrailTimeSec: 0,
+      driveTimeSec: 0,
+      barkingDriveTimeSec: 0,
+      lossTimeSec: 0,
+      jumpsCount: 0,
+      lossesCount: 0,
+      solvedLossesCount: 0,
+      hareSightingsCount: 0,
+      shotsFired: 0,
+      cleanKillsCount: 0,
+      woundedCount: 0,
+      harvestedCount: 0,
+    };
+
+    const seedMap: Record<TestScenarioId, number> = {
+      STANDARD_MORNING: 194501,
+      NIGHT_TRAIL_WORK: 202402,
+      HARE_JUMP_AND_DRIVE: 308813,
+      BACKTRACK_LOSS: 441104,
+      ROAD_LOSS: 550915,
+      SOLVED_LOSS: 663206,
+      FAILED_LOSS: 774307,
+      DOG_RETURN: 885408,
+    };
+
+    this.seed = seedMap[scenarioId];
+    this.rng = new SeededRandom(this.seed);
+    this.map = new WorldMap(this.seed, 'salokangas');
+    if (scenarioId === 'FAILED_LOSS') {
+      this.weather = { ...WEATHER_PRESETS[2] }; // Sateinen lokakuu
+    }
+    this.hares = createHares(this.map, this.rng, this.params.hareCount);
+
+    const roadPt = this.map.roads[0]?.points[Math.floor(this.map.roads[0].points.length * 0.45)] ?? { x: 1320, y: 1740 };
+    this.hunter.pos = { ...roadPt };
+    this.hunter.targetPos = null;
+    this.hunter.path = [{ ...roadPt }];
+    this.hunter.totalDistanceM = 0;
+
+    this.dog = createDog(roadPt, this.dog.traits);
+    this.runNightPhase();
+
+    if (scenarioId === 'STANDARD_MORNING') return;
+
+    const targetHare = this.hares[0];
+    // Rakenna testikohtaiset deterministiset asetelmat ilman keinotekoisia koodirajoituksia
+    if (scenarioId === 'NIGHT_TRAIL_WORK') {
+      // Laske koira lähelle yöjälkeä
+      const trailPt = targetHare.nightPath[Math.max(0, targetHare.nightPath.length - 8)] ?? targetHare.pos;
+      const release = this.map.clampToWorld({ x: trailPt.x - 18, y: trailPt.y + 14 });
+      this.hunter.pos = { x: release.x - 45, y: release.y + 40 };
+      this.dog.pos = { ...release };
+      this.dog.releasePoint = { ...release };
+      this.dog.mode = 'VAPAA_HAKU';
+      this.addLog('KOIRA', 'Testitilanne: Koira laskettu irti yöjäljen tuntumaan.', true);
+    } else if (scenarioId === 'HARE_JUMP_AND_DRIVE') {
+      const hPos = { ...targetHare.pos };
+      // Luo tuore polku jäniksen makuulle
+      for (let k = 10; k >= 1; k--) {
+        this.scent.addNode(
+          targetHare.profile.id,
+          hPos.x - k * 6,
+          hPos.y,
+          this.timeSec - 90 + (10 - k) * 6,
+          this.map.getTerrainAt(hPos.x - k * 6, hPos.y),
+          false,
+          1,
+          0
+        );
+      }
+      this.dog.pos = this.map.clampToWorld({ x: hPos.x - 42, y: hPos.y + 2 });
+      this.dog.heading = 0;
+      this.dog.mode = 'YOJALJEN_SELVITYS';
+      this.hunter.pos = this.map.clampToWorld({ x: hPos.x - 180, y: hPos.y + 150 });
+      this.addLog('KOIRA', 'Testitilanne: Koira lähestyy makuulla olevaa jänistä.', true);
+    } else if (scenarioId === 'BACKTRACK_LOSS') {
+      const origin = this.map.clampToWorld({ x: 1450, y: 1450 });
+      targetHare.pos = { ...origin };
+      targetHare.behavior = 'PAKO_AJO';
+      targetHare.truePath = [];
+      // Luo suora pakojälki + paluuperä + sivuloikka
+      for (let i = 0; i < 16; i++) {
+        const px = origin.x + i * 6;
+        const py = origin.y;
+        targetHare.truePath.push({ x: px, y: py });
+        this.scent.addNode(targetHare.profile.id, px, py, this.timeSec - 25 + i, 'KUUSIKKO', true, 1, 0);
+      }
+      // Paluuperä takaisin 35 m ja loikka pohjoiseen
+      for (let i = 0; i < 6; i++) {
+        const px = origin.x + 90 - i * 6;
+        const py = origin.y + 2;
+        this.scent.addNode(targetHare.profile.id, px, py, this.timeSec - 9 + i, 'KUUSIKKO', true, -1, 0, true);
+      }
+      for (let i = 1; i < 14; i++) {
+        const px = origin.x + 54;
+        const py = origin.y - 22 - i * 6;
+        this.scent.addNode(targetHare.profile.id, px, py, this.timeSec - 3 + i * 0.2, 'TAIMIKKO', true, 0, -1);
+      }
+      targetHare.pos = { x: origin.x + 54, y: origin.y - 105 };
+      this.dog.pos = { x: origin.x + 50, y: origin.y };
+      this.dog.heading = 0;
+      this.dog.mode = 'AJO';
+      this.dog.activeHareId = targetHare.profile.id;
+      this.dog.lastStrongScentPos = { ...this.dog.pos };
+      this.dog.lastStrongScentTimeSec = this.timeSec;
+      this.hunter.pos = { x: origin.x - 160, y: origin.y + 120 };
+      this.addLog('HUKKA', 'Testitilanne: Jänis teki paluuperän ja sivuloikan.', true);
+    } else if (scenarioId === 'ROAD_LOSS') {
+      const roadPt0 = this.map.roads[0].points[8];
+      const roadPt1 = this.map.roads[0].points[12];
+      // Jälki tulee metsästä tielle ja jatkuu tietä pitkin 140m
+      for (let i = 0; i < 10; i++) {
+        const px = roadPt0.x - (10 - i) * 6;
+        const py = roadPt0.y - (10 - i) * 5;
+        this.scent.addNode(targetHare.profile.id, px, py, this.timeSec - 28 + i, 'SEKAMETSA', true, 0.7, 0.7);
+      }
+      for (let i = 0; i <= 20; i++) {
+        const t = i / 20;
+        const rx = roadPt0.x + (roadPt1.x - roadPt0.x) * t;
+        const ry = roadPt0.y + (roadPt1.y - roadPt0.y) * t;
+        this.scent.addNode(targetHare.profile.id, rx, ry, this.timeSec - 18 + i * 0.6, 'METSATIE', true, 1, 0);
+      }
+      targetHare.pos = this.map.clampToWorld({ x: roadPt1.x + 40, y: roadPt1.y - 75 });
+      targetHare.behavior = 'PAKO_AJO';
+      this.dog.pos = { x: roadPt0.x - 8, y: roadPt0.y - 6 };
+      this.dog.heading = Math.atan2(roadPt1.y - roadPt0.y, roadPt1.x - roadPt0.x);
+      this.dog.mode = 'AJO';
+      this.dog.activeHareId = targetHare.profile.id;
+      this.dog.lastStrongScentPos = { ...this.dog.pos };
+      this.dog.lastStrongScentTimeSec = this.timeSec;
+      this.hunter.pos = { x: roadPt0.x - 150, y: roadPt0.y + 140 };
+      this.addLog('HUKKA', 'Testitilanne: Jänis nousi metsätielle.', true);
+    } else if (scenarioId === 'SOLVED_LOSS' || scenarioId === 'FAILED_LOSS') {
+      const center = { x: 1520, y: 1480 };
+      this.dog.pos = { ...center };
+      this.dog.mode = 'HUKKATYOSKENTELY';
+      this.dog.activeHareId = targetHare.profile.id;
+      this.dog.lossStartTimeSec = this.timeSec - 15;
+      this.dog.lossOriginPos = { ...center };
+      this.dog.lastStrongScentPos = { ...center };
+      this.dog.lossReason = scenarioId === 'SOLVED_LOSS' ? 'Sivuloikka suon laidassa' : 'Sade huuhtoi jäljen tiellä';
+      if (scenarioId === 'SOLVED_LOSS') {
+        for (let i = 1; i <= 15; i++) {
+          this.scent.addNode(targetHare.profile.id, center.x + 38 + i * 6, center.y - 25, this.timeSec - 14 + i * 0.5, 'KUUSIKKO', true, 1, 0);
+        }
+        targetHare.pos = { x: center.x + 135, y: center.y - 25 };
+        targetHare.behavior = 'PAKO_AJO';
+      } else {
+        this.dog.traits = { ...this.dog.traits, sitkeys: 0.38 };
+        this.dog.lossStartTimeSec = this.timeSec - 170;
+        targetHare.pos = { x: center.x + 460, y: center.y - 310 };
+        targetHare.behavior = 'PIILOSSA';
+      }
+      this.hunter.pos = { x: center.x - 180, y: center.y + 140 };
+    } else if (scenarioId === 'DOG_RETURN') {
+      this.hunter.pos = { ...roadPt };
+      this.dog.pos = this.map.clampToWorld({ x: roadPt.x + 340, y: roadPt.y - 290 });
+      this.dog.fatigue = 0.62;
+      this.dog.mode = 'VAPAA_HAKU';
+      this.dog.recallOrdered = true;
+      this.dog.recallResistanceTimer = 2;
+      this.addLog('METSASTAJA', 'Testitilanne: Kutsuit väsyneen koiran luoksesi.', false);
+    }
+
+    this.dog.gpsPos = { ...this.dog.pos };
+    this.dog.gpsLastPingSec = this.timeSec;
+    this.dog.gpsTrack = [{ x: this.dog.pos.x, y: this.dog.pos.y, timeSec: this.timeSec, barkRate: 0 }];
+  }
+
+  /**
+   * Pääaskel: ajaa kaiken fysiikan ja tekoälyn kiinteällä aika-askeleella (esim. 0.5 s).
+   */
+  step(dtSec: number): void {
+    if (this.isDayEnded) return;
+
+    this.stepCount++;
+    this.timeSec += dtSec;
+
+    // 1. Päivitä metsästäjän liike
+    this.stepHunter(dtSec);
+
+    // 2. Kerää uhat jäniksille
+    const threats: HareThreatInput[] = [
+      {
+        pos: this.hunter.pos,
+        speedMs: this.hunter.speedMs,
+        isBarking: false,
+        isDog: false,
+      },
+    ];
+    if (this.dog.mode !== 'KYTKETTYNA') {
+      threats.push({
+        pos: this.dog.pos,
+        speedMs: this.dog.speedMs,
+        isBarking: this.timeSec - this.dog.lastBarkTimeSec < 3.0,
+        isDog: true,
+      });
+    }
+
+    // 3. Päivitä jänikset
+    for (const h of this.hares) {
+      stepHare(h, {
+        dtSec,
+        timeSec: this.timeSec,
+        isNightPhase: false,
+        map: this.map,
+        scent: this.scent,
+        weather: this.weather,
+        rng: this.rng,
+        threats,
+        backtrackFreqMult: this.params.hareBacktrackFreqMult,
+        onEvent: (cat, msg, devOnly) => this.addLog(cat, msg, devOnly),
+      });
+
+      // Tarkista näkeekö metsästäjä jäniksen tai löytääkö lyyhistyneen haavakon
+      if (!h.isHarvested && h.isWounded && h.isCollapsed) {
+        const distToHunter = Math.hypot(h.pos.x - this.hunter.pos.x, h.pos.y - this.hunter.pos.y);
+        if (distToHunter <= 14) {
+          h.isHarvested = true;
+          h.harvestedAtSec = this.timeSec;
+          h.dogVerifiedHarvest =
+            this.dog.mode === 'KYTKETTYNA' ||
+            Math.hypot(this.dog.pos.x - h.pos.x, this.dog.pos.y - h.pos.y) <= 30;
+          this.stats.harvestedCount++;
+          this.addLog(
+            'HAVAINTO',
+            `Löysit haavoittuneen jäniksen (${h.profile.nameFi}) tiheiköstä ja saalis varmistui.`,
+            false
+          );
+          this.markers.push({
+            id: `recover-${Math.round(this.timeSec)}`,
+            label: 'Kaato (haavakko)',
+            kind: 'MERKINTA',
+            pos: { ...h.pos },
+            createdAtSec: this.timeSec,
+            note: 'Haavakko talteen',
+          });
+        }
+      }
+
+      if (!h.isHarvested) {
+        this.checkHunterHareSighting(h);
+      }
+    }
+
+    // 3b. Päivitä tai käynnistä ampumatilanne
+    this.updateHuntingEncounters();
+
+    // 4. Päivitä koira
+    const prevDogPos = { ...this.dog.pos };
+    stepDog(this.dog, {
+      dtSec,
+      timeSec: this.timeSec,
+      map: this.map,
+      scent: this.scent,
+      hares: this.hares,
+      hunterPos: this.hunter.pos,
+      weather: this.weather,
+      rng: this.rng,
+      scentDecayMult: this.params.scentDecayRateMult,
+      dogNoseMult: this.params.dogNoseSensitivityMult,
+      onBark: (pos, intensity, mode) => {
+        const dist = Math.hypot(pos.x - this.hunter.pos.x, pos.y - this.hunter.pos.y);
+        const bearing = Math.atan2(pos.y - this.hunter.pos.y, pos.x - this.hunter.pos.x);
+        const prop = this.map.computeSoundPropagation(pos, this.hunter.pos, this.weather.windDirRad, this.weather.windSpeedMs);
+        const maxHearM = (450 + this.dog.traits.haukunKuuluvuus * 950) * prop;
+        if (dist <= maxHearM) {
+          this.audioCallbacks.onBark?.(pos, intensity, mode, dist, bearing, prop);
+          // Jos ajohaukku kuuluu kohtuullisen läheltä (< 450 m), voidaan pyytää automaattista hidastusta
+          if (this.params.autoSlowdownOnDrive && (mode === 'AJO' || mode === 'YLOSOTTO') && dist < 450) {
+            this.autoSlowdownRequested = true;
+          }
+        }
+      },
+      onEvent: (cat, msg, devOnly) => this.addLog(cat, msg, devOnly),
+      onStats: (kind, dur) => {
+        if (kind === 'JUMP') this.stats.jumpsCount++;
+        if (kind === 'LOSS_START') this.stats.lossesCount++;
+        if (kind === 'LOSS_SOLVED' && dur !== undefined) {
+          this.stats.solvedLossesCount++;
+        }
+      },
+    });
+
+    // Koiran saapuminen kaadolle tai lyyhistyneelle haavakolle
+    this.checkDogHarvestRecovery();
+
+    // Tilastojen kertyminen
+    const dogMoved = Math.hypot(this.dog.pos.x - prevDogPos.x, this.dog.pos.y - prevDogPos.y);
+    if (this.dog.mode !== 'KYTKETTYNA') {
+      this.stats.dogDistanceM += dogMoved;
+    }
+    if (this.dog.mode === 'VAPAA_HAKU' || this.dog.mode === 'HAUN_JATKAMINEN') this.stats.searchTimeSec += dtSec;
+    if (this.dog.mode === 'YOJALJEN_SELVITYS') this.stats.nightTrailTimeSec += dtSec;
+    if (this.dog.mode === 'AJO' || this.dog.mode === 'YLOSOTTO') {
+      this.stats.driveTimeSec += dtSec;
+      if (this.timeSec - this.dog.lastBarkTimeSec <= 25) {
+        this.stats.barkingDriveTimeSec += dtSec;
+      }
+    }
+    if (this.dog.mode === 'HUKKA' || this.dog.mode === 'HUKKATYOSKENTELY') this.stats.lossTimeSec += dtSec;
+
+    // Auto-hidastus jos koira lähestyy metsästäjää selvästi (< 90 m)
+    const dogToHunter = Math.hypot(this.dog.pos.x - this.hunter.pos.x, this.dog.pos.y - this.hunter.pos.y);
+    if (this.params.autoSlowdownOnDrive && this.dog.mode === 'PALUU' && dogToHunter < 45) {
+      this.autoSlowdownRequested = true;
+    }
+
+    // 5. GPS-kaulapannan määräaikainen päivitys
+    if (this.timeSec - this.dog.gpsLastPingSec >= this.params.gpsIntervalSec) {
+      const interval = Math.max(1, this.timeSec - this.dog.gpsLastPingSec);
+      const gpsMoved = Math.hypot(this.dog.pos.x - this.dog.gpsPos.x, this.dog.pos.y - this.dog.gpsPos.y);
+      this.dog.gpsSpeedMs = gpsMoved / interval;
+      const barkRate = (this.dog.gpsBarksInInterval / interval) * 60; // haukkua / min
+      this.dog.gpsPos = { ...this.dog.pos };
+      this.dog.gpsLastPingSec = this.timeSec;
+      this.dog.gpsBarksInInterval = 0;
+      this.dog.gpsTrack.push({
+        x: this.dog.pos.x,
+        y: this.dog.pos.y,
+        timeSec: this.timeSec,
+        barkRate,
+      });
+      if (this.dog.gpsTrack.length > 1200) {
+        this.dog.gpsTrack.shift();
+      }
+    }
+
+    // 6. Vanhojen hajujälkien siivous 60 s välein
+    this.pruneTimerSec += dtSec;
+    if (this.pruneTimerSec >= 60) {
+      this.pruneTimerSec = 0;
+      this.scent.pruneExpired(this.timeSec, this.weather, this.params.scentDecayRateMult);
+    }
+
+    // 7. Valoisan ajan päättyminen (pimeä tulee 35 min auringonlaskun jälkeen)
+    const duskEndSec = (this.weather.sunsetMinutes + 35) * 60;
+    if (this.timeSec >= duskEndSec && !this.isDayEnded) {
+      this.isDayEnded = true;
+      this.addLog('METSASTAJA', 'Hämärä laskeutui metsään. Metsästyspäivä päättyi.', false);
+    }
+  }
+
+  private stepHunter(dtSec: number): void {
+    if (!this.hunter.targetPos) {
+      this.hunter.speedMs = 0;
+      return;
+    }
+    const dx = this.hunter.targetPos.x - this.hunter.pos.x;
+    const dy = this.hunter.targetPos.y - this.hunter.pos.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 4) {
+      this.hunter.pos = { ...this.hunter.targetPos };
+      this.hunter.targetPos = null;
+      this.hunter.speedMs = 0;
+      return;
+    }
+
+    const props = this.map.getPropertiesAt(this.hunter.pos.x, this.hunter.pos.y);
+    const speed = 1.45 * props.hunterSpeedMult; // normaali kävelyvauhti ~5.2 km/h tiellä, ~2.8 km/h taimikossa
+    const step = Math.min(dist, speed * dtSec);
+    this.hunter.heading = Math.atan2(dy, dx);
+    this.hunter.pos = this.map.clampToWorld({
+      x: this.hunter.pos.x + (dx / dist) * step,
+      y: this.hunter.pos.y + (dy / dist) * step,
+    });
+    this.hunter.speedMs = speed;
+    this.hunter.totalDistanceM += step;
+
+    const lastP = this.hunter.path[this.hunter.path.length - 1];
+    if (!lastP || Math.hypot(this.hunter.pos.x - lastP.x, this.hunter.pos.y - lastP.y) >= 8) {
+      this.hunter.path.push({ ...this.hunter.pos });
+      if (this.hunter.path.length > 2500) {
+        this.hunter.path.shift();
+      }
+    }
+
+    this.stepAudioTimerSec += dtSec;
+    if (this.stepAudioTimerSec >= 0.75) {
+      this.stepAudioTimerSec = 0;
+      this.audioCallbacks.onHunterStep?.(props.hunterSpeedMult);
+    }
+  }
+
+  private checkHunterHareSighting(hare: HareState): void {
+    const d = Math.hypot(hare.pos.x - this.hunter.pos.x, hare.pos.y - this.hunter.pos.y);
+    const hunterSightBase = 72; // metsästäjän perusnäköetäisyys maastossa
+    const hareTerrain = this.map.getPropertiesAt(hare.pos.x, hare.pos.y);
+    const hunterTerrain = this.map.getPropertiesAt(this.hunter.pos.x, this.hunter.pos.y);
+    // Näköyhteys riippuu sekä jäniksen että metsästäjän maastosta sekä päivänvalosta
+    const visFactor = Math.min(hareTerrain.visibilityMult, (hareTerrain.visibilityMult + hunterTerrain.visibilityMult) * 0.6);
+    const movingBonus = hare.speedMs > 1.0 ? 1.25 : 0.45;
+    const effectiveRange = hunterSightBase * visFactor * movingBonus;
+
+    if (d <= effectiveRange && this.timeSec - hare.lastSightedSec > 45) {
+      hare.lastSightedSec = this.timeSec;
+      hare.sightingsCount++;
+      this.stats.hareSightingsCount++;
+      this.addLog(
+        'HAVAINTO',
+        `Näköhavainto! Jänis ylitti maastokohdan ${Math.round(d)} metrin päässä.`,
+        false
+      );
+      this.markers.push({
+        id: `sight-${Math.round(this.timeSec)}`,
+        label: 'Jänishavainto',
+        kind: 'MERKINTA',
+        pos: { ...hare.pos },
+        createdAtSec: this.timeSec,
+        note: `Nähty ${Math.round(d)} m etäisyydeltä`,
+      });
+    }
+  }
+
+  private computeEncounterMetrics(hare: HareState): {
+    distanceM: number;
+    effectiveSightRange: number;
+    hareSpeedMs: number;
+    terrainNameFi: string;
+    coverFactor: number;
+    hunterSteady: boolean;
+    dogBehindLineDanger: boolean;
+    dogDistToHareM: number;
+    shotQualityLabelFi: string;
+  } {
+    const distanceM = Math.hypot(hare.pos.x - this.hunter.pos.x, hare.pos.y - this.hunter.pos.y);
+    const hareTerrain = this.map.getPropertiesAt(hare.pos.x, hare.pos.y);
+    const hunterTerrain = this.map.getPropertiesAt(this.hunter.pos.x, this.hunter.pos.y);
+    const visFactor = Math.min(hareTerrain.visibilityMult, (hareTerrain.visibilityMult + hunterTerrain.visibilityMult) * 0.6);
+    const movingBonus = hare.speedMs > 1.0 ? 1.25 : 0.65;
+    const effectiveSightRange = 72 * visFactor * movingBonus;
+
+    const hunterSteady = !this.hunter.targetPos || this.hunter.speedMs < 0.2;
+    const coverFactor = hareTerrain.coverValue;
+    const dogDistToHareM = Math.hypot(this.dog.pos.x - hare.pos.x, this.dog.pos.y - hare.pos.y);
+    const dogDistToHunter = Math.hypot(this.dog.pos.x - this.hunter.pos.x, this.dog.pos.y - this.hunter.pos.y);
+
+    let dogBehindLineDanger = false;
+    if (this.dog.mode !== 'KYTKETTYNA' && distanceM > 1 && dogDistToHunter > 1) {
+      const hUx = (hare.pos.x - this.hunter.pos.x) / distanceM;
+      const hUy = (hare.pos.y - this.hunter.pos.y) / distanceM;
+      const dUx = (this.dog.pos.x - this.hunter.pos.x) / dogDistToHunter;
+      const dUy = (this.dog.pos.y - this.hunter.pos.y) / dogDistToHunter;
+      const dot = hUx * dUx + hUy * dUy;
+      if (dot > 0.88 && dogDistToHunter < distanceM + 35 && dogDistToHareM < 38) {
+        dogBehindLineDanger = true;
+      }
+    }
+
+    let shotQualityLabelFi = 'Äärirajoilla (> 40 m)';
+    if (dogBehindLineDanger) {
+      shotQualityLabelFi = 'Koira ampumalinjalla!';
+    } else if (distanceM <= 24 && coverFactor < 0.55 && hunterSteady) {
+      shotQualityLabelFi = 'Erittäin hyvä hollipaikka';
+    } else if (distanceM <= 34 && coverFactor < 0.68) {
+      shotQualityLabelFi = 'Hyvä ampumatilanne';
+    } else if (distanceM <= 42) {
+      shotQualityLabelFi = 'Pitkä tai peitteinen hollipaikka';
+    }
+
+    return {
+      distanceM,
+      effectiveSightRange,
+      hareSpeedMs: hare.speedMs,
+      terrainNameFi: hareTerrain.nameFi,
+      coverFactor,
+      hunterSteady,
+      dogBehindLineDanger,
+      dogDistToHareM,
+      shotQualityLabelFi,
+    };
+  }
+
+  private updateHuntingEncounters(): void {
+    if (this.activeEncounter) {
+      const hare = this.hares.find((h) => h.profile.id === this.activeEncounter?.hareId);
+      if (!hare || hare.isHarvested) {
+        this.activeEncounter = null;
+        return;
+      }
+      const m = this.computeEncounterMetrics(hare);
+      if (m.distanceM > 46 || this.timeSec - this.activeEncounter.startedAtSec > 6.5) {
+        hare.lastEncounterSec = this.timeSec;
+        this.addLog('HAVAINTO', 'Tilanne meni ohi — jänis katosi näkyvistä.', false);
+        this.activeEncounter = null;
+        return;
+      }
+      this.activeEncounter = {
+        ...this.activeEncounter,
+        distanceM: m.distanceM,
+        hareSpeedMs: m.hareSpeedMs,
+        terrainNameFi: m.terrainNameFi,
+        coverFactor: m.coverFactor,
+        hunterSteady: m.hunterSteady,
+        dogBehindLineDanger: m.dogBehindLineDanger,
+        dogDistToHareM: m.dogDistToHareM,
+        shotQualityLabelFi: m.shotQualityLabelFi,
+      };
+      return;
+    }
+
+    for (const h of this.hares) {
+      if (h.isHarvested || h.isCollapsed) continue;
+      if (h.behavior === 'MAKUULLA') continue;
+      if (this.timeSec - h.lastEncounterSec <= 20) continue;
+
+      const m = this.computeEncounterMetrics(h);
+      if (m.distanceM <= Math.min(42, m.effectiveSightRange)) {
+        this.activeEncounter = {
+          id: `enc-${Math.round(this.timeSec * 10)}-${h.profile.id}`,
+          hareId: h.profile.id,
+          startedAtSec: this.timeSec,
+          distanceM: m.distanceM,
+          hareSpeedMs: m.hareSpeedMs,
+          terrainNameFi: m.terrainNameFi,
+          coverFactor: m.coverFactor,
+          hunterSteady: m.hunterSteady,
+          dogBehindLineDanger: m.dogBehindLineDanger,
+          dogDistToHareM: m.dogDistToHareM,
+          shotQualityLabelFi: m.shotQualityLabelFi,
+        };
+        this.autoSlowdownRequested = true;
+        this.addLog(
+          'HAVAINTO',
+          `Ampumatilanne! Jänis hollilla (${Math.round(m.distanceM)} m, ${m.terrainNameFi.toLowerCase()}).`,
+          false
+        );
+        break;
+      }
+    }
+  }
+
+  private checkDogHarvestRecovery(): void {
+    if (this.dog.mode === 'KYTKETTYNA') return;
+
+    for (const h of this.hares) {
+      if (h.isHarvested && !h.dogVerifiedHarvest) {
+        const d = Math.hypot(this.dog.pos.x - h.pos.x, this.dog.pos.y - h.pos.y);
+        if (d <= 16) {
+          h.dogVerifiedHarvest = true;
+          this.dog.activeHareId = null;
+          this.dog.mode = 'PALUU';
+          this.dog.currentTarget = null;
+          this.dog.speedMs = 0;
+          this.addLog('KOIRA', `${this.dog.traits.name} saapui kaadolle ja kääntyy palaamaan.`, false);
+        }
+      } else if (h.isWounded && h.isCollapsed && !h.isHarvested) {
+        const d = Math.hypot(this.dog.pos.x - h.pos.x, this.dog.pos.y - h.pos.y);
+        if (d <= 18) {
+          h.isHarvested = true;
+          h.harvestedAtSec = this.timeSec;
+          h.dogVerifiedHarvest = true;
+          this.stats.harvestedCount++;
+          this.dog.activeHareId = null;
+          this.dog.mode = 'PALUU';
+          this.dog.currentTarget = null;
+          this.dog.speedMs = 0;
+          this.addLog('KOIRA', `${this.dog.traits.name} löysi haavoittuneen jäniksen ja saalis varmistui!`, false);
+          this.markers.push({
+            id: `dog-recover-${Math.round(this.timeSec)}`,
+            label: 'Kaato (koira löysi)',
+            kind: 'MERKINTA',
+            pos: { ...h.pos },
+            createdAtSec: this.timeSec,
+            note: 'Koira löysi haavakon',
+          });
+        }
+      }
+    }
+  }
+
+  fireShot(): ShotRecord | null {
+    if (!this.activeEncounter || this.isDayEnded) return null;
+    const hare = this.hares.find((h) => h.profile.id === this.activeEncounter?.hareId);
+    if (!hare || hare.isHarvested) {
+      this.activeEncounter = null;
+      return null;
+    }
+
+    const enc = this.activeEncounter;
+    const dist = enc.distanceM;
+    const cover = enc.coverFactor;
+    const steady = enc.hunterSteady;
+    const speed = enc.hareSpeedMs;
+
+    let clean = 0.14;
+    let wound = 0.24;
+    if (dist <= 22) {
+      clean = 0.80;
+      wound = 0.14;
+    } else if (dist <= 32) {
+      clean = 0.62;
+      wound = 0.22;
+    } else if (dist <= 40) {
+      clean = 0.34;
+      wound = 0.28;
+    }
+
+    if (!steady) clean *= 0.72;
+    if (cover > 0.55) clean *= Math.max(0.55, 1 - (cover - 0.5) * 0.85);
+    if (speed > 5.5) clean *= 0.85;
+    if (hare.isWounded) clean = Math.min(0.95, clean + 0.22);
+
+    clean = Math.max(0.06, Math.min(0.94, clean));
+    wound = Math.max(0.06, Math.min(0.95 - clean, wound));
+
+    const roll = this.rng.next();
+    let outcome: ShotOutcomeKind;
+    if (roll < clean) {
+      outcome = 'KAATO';
+    } else if (roll < clean + wound) {
+      outcome = 'HAAVAKKO';
+    } else {
+      outcome = 'OHI';
+    }
+
+    this.stats.shotsFired++;
+    this.audioCallbacks.onShot?.(outcome);
+
+    let messageFi = '';
+    if (outcome === 'KAATO') {
+      if (!hare.isWounded) {
+        this.stats.cleanKillsCount++;
+      }
+      hare.isHarvested = true;
+      hare.harvestedAtSec = this.timeSec;
+      hare.speedMs = 0;
+      this.stats.harvestedCount++;
+      if (this.dog.mode === 'KYTKETTYNA' || Math.hypot(this.dog.pos.x - hare.pos.x, this.dog.pos.y - hare.pos.y) <= 16) {
+        hare.dogVerifiedHarvest = true;
+      }
+      messageFi = `Puhdas kaato (${Math.round(dist)} m)! Jänis jäi paikalleen.`;
+    } else if (outcome === 'HAAVAKKO') {
+      if (!hare.isWounded) {
+        this.stats.woundedCount++;
+      }
+      hare.isWounded = true;
+      hare.woundSeverity = Math.min(1, Math.max(hare.woundSeverity, this.rng.range(0.45, 0.92)));
+      hare.behavior = 'PAKO_AJO';
+      hare.lastFlushTimeSec = this.timeSec;
+      hare.lastEncounterSec = this.timeSec;
+      hare.stress = 1;
+      messageFi = `Haavakko (${Math.round(dist)} m)! Jänis sai osuman ja pakeni tiheikköön.`;
+    } else {
+      hare.behavior = 'PAKO_AJO';
+      hare.lastFlushTimeSec = this.timeSec;
+      hare.lastEncounterSec = this.timeSec;
+      hare.stress = 1;
+      hare.energy = Math.max(0.5, hare.energy);
+      messageFi = `Ohilaukaus (${Math.round(dist)} m)! Jänis säikähti ja pakeni kovaa vauhtia.`;
+    }
+
+    // Lähialueen jänikset kuulevat laukauksen
+    for (const other of this.hares) {
+      if (other.isHarvested || other.profile.id === hare.profile.id) continue;
+      const d = Math.hypot(other.pos.x - this.hunter.pos.x, other.pos.y - this.hunter.pos.y);
+      if (d <= 220) {
+        other.lastThreatPos = { ...this.hunter.pos };
+        other.lastThreatTimeSec = this.timeSec;
+        other.stress = Math.min(1, other.stress + 0.35);
+      }
+    }
+
+    const record: ShotRecord = {
+      id: `shot-${Math.round(this.timeSec * 10)}-${this.stats.shotsFired}`,
+      timeSec: this.timeSec,
+      pos: { ...hare.pos },
+      distanceM: Math.round(dist),
+      outcome,
+      messageFi,
+    };
+    this.shotRecords.push(record);
+    this.markers.push({
+      id: record.id,
+      label: outcome === 'KAATO' ? 'Kaato' : outcome === 'HAAVAKKO' ? 'Haavakko' : 'Ohilaukaus',
+      kind: 'MERKINTA',
+      pos: { ...hare.pos },
+      createdAtSec: this.timeSec,
+      note: `${Math.round(dist)} m`,
+    });
+    this.addLog('HAVAINTO', messageFi, false);
+    this.activeEncounter = null;
+    return record;
+  }
+
+  letHarePass(): void {
+    if (!this.activeEncounter) return;
+    const hare = this.hares.find((h) => h.profile.id === this.activeEncounter?.hareId);
+    if (hare) {
+      hare.lastEncounterSec = this.timeSec;
+    }
+    this.addLog('HAVAINTO', 'Annoit jäniksen mennä ampumatta.', false);
+    this.activeEncounter = null;
+  }
+
+  // --- Pelaajan komennot ---
+
+  moveHunterTo(pos: Vec2): void {
+    this.hunter.targetPos = this.map.clampToWorld(pos, 25);
+    this.hunter.isWaiting = false;
+    this.hunter.activePassId = null;
+  }
+
+  stopHunter(): void {
+    this.hunter.targetPos = null;
+    this.hunter.speedMs = 0;
+    this.hunter.isWaiting = true;
+  }
+
+  releaseDog(): boolean {
+    if (this.dog.mode !== 'KYTKETTYNA') return false;
+    this.dog.mode = 'VAPAA_HAKU';
+    this.dog.releasePoint = { ...this.dog.pos };
+    this.dog.searchCenter = { ...this.dog.pos };
+    this.dog.currentTarget = null;
+    this.dog.recallOrdered = false;
+    this.addLog('METSASTAJA', `Laskit koiran (${this.dog.traits.name}) irti hakuun.`, false);
+    return true;
+  }
+
+  recallDog(): boolean {
+    if (this.dog.mode === 'KYTKETTYNA') return false;
+    this.dog.recallOrdered = true;
+    this.dog.recallResistanceTimer = 4;
+    this.addLog('METSASTAJA', `Kutsuvat pillillä koiraa (${this.dog.traits.name}) luokse.`, false);
+    return true;
+  }
+
+  leashDog(): boolean {
+    const dist = Math.hypot(this.dog.pos.x - this.hunter.pos.x, this.dog.pos.y - this.hunter.pos.y);
+    if (dist > 28) {
+      this.addLog('METSASTAJA', `Koira on liian kaukana kytkettäväksi (${Math.round(dist)} m).`, false);
+      return false;
+    }
+    for (const h of this.hares) {
+      if (h.isHarvested && !h.dogVerifiedHarvest && Math.hypot(h.pos.x - this.hunter.pos.x, h.pos.y - this.hunter.pos.y) < 70) {
+        h.dogVerifiedHarvest = true;
+      }
+    }
+    this.dog.mode = 'KYTKETTYNA';
+    this.dog.recallOrdered = false;
+    this.dog.currentTarget = null;
+    this.dog.speedMs = 0;
+    this.addLog('METSASTAJA', `Otit koiran (${this.dog.traits.name}) kiinni ja kytkit hihnaan.`, false);
+    return true;
+  }
+
+  inspectTracks(): TrackInspectionResult {
+    const res = this.scent.inspectTracksNear(
+      this.hunter.pos,
+      26,
+      this.timeSec,
+      this.weather,
+      this.params.scentDecayRateMult
+    );
+    this.inspections.push(res);
+    if (res.found) {
+      this.markers.push({
+        id: res.id,
+        label: res.freshnessLabelFi,
+        kind: 'JALKIHAVAINTO',
+        pos: { ...res.pos },
+        createdAtSec: this.timeSec,
+        note: res.directionHintFi,
+      });
+    }
+    this.addLog('HAVAINTO', res.summaryFi + (res.found ? ` ${res.freshnessLabelFi}. ${res.directionHintFi}.` : ''), false);
+    return res;
+  }
+
+  addPassSpot(pos: Vec2): PassSpot {
+    const clampedPos = this.map.clampToWorld(pos, 25);
+    const assessment = this.map.assessTerrainSpot(clampedPos);
+    const nextNum = this.passSpots.length + 1;
+    const spot: PassSpot = {
+      id: `pass-${Date.now()}-${nextNum}`,
+      name: `Passi ${nextNum}`,
+      pos: clampedPos,
+      createdAtSec: this.timeSec,
+      assessment,
+    };
+    this.passSpots.push(spot);
+    this.addLog('METSASTAJA', `Merkitsit passipaikan (${spot.name}): ${assessment.summaryFi}`, false);
+    return spot;
+  }
+
+  removePassSpot(passId: string): void {
+    this.passSpots = this.passSpots.filter((p) => p.id !== passId);
+    if (this.hunter.activePassId === passId) {
+      this.hunter.activePassId = null;
+    }
+  }
+
+  selectAndMoveToPass(passId: string): void {
+    const spot = this.passSpots.find((p) => p.id === passId);
+    if (!spot) return;
+    this.hunter.targetPos = { ...spot.pos };
+    this.hunter.activePassId = spot.id;
+    this.hunter.isWaiting = false;
+  }
+
+  addCustomMarker(pos: Vec2, label = 'Merkintä', note = ''): MapMarker {
+    const m: MapMarker = {
+      id: `mark-${Date.now()}-${this.markers.length}`,
+      label,
+      kind: 'MERKINTA',
+      pos: this.map.clampToWorld(pos, 20),
+      createdAtSec: this.timeSec,
+      note,
+    };
+    this.markers.push(m);
+    return m;
+  }
+
+  endDay(): void {
+    this.isDayEnded = true;
+    this.addLog('METSASTAJA', 'Päätit metsästyspäivän.', false);
+  }
+
+  consumeAutoSlowdownRequest(): boolean {
+    const req = this.autoSlowdownRequested;
+    this.autoSlowdownRequested = false;
+    return req;
+  }
+
+  getRemainingDaylightSec(): number {
+    const duskEndSec = (this.weather.sunsetMinutes + 35) * 60;
+    return Math.max(0, duskEndSec - this.timeSec);
+  }
+
+  getVisibleHaresForHunter(): HareState[] {
+    const visible: HareState[] = [];
+    for (const h of this.hares) {
+      if (h.isHarvested) continue;
+      const d = Math.hypot(h.pos.x - this.hunter.pos.x, h.pos.y - this.hunter.pos.y);
+      const hareTerrain = this.map.getPropertiesAt(h.pos.x, h.pos.y);
+      const range = 72 * hareTerrain.visibilityMult * (h.speedMs > 1.0 ? 1.25 : 0.45);
+      if (d <= range) {
+        visible.push(h);
+      }
+    }
+    return visible;
+  }
+
+  getDaySummary(): DaySummary {
+    return {
+      seed: this.seed,
+      mapId: this.map.presetId,
+      mapNameFi: this.map.presetNameFi,
+      weatherNameFi: this.weather.nameFi,
+      startTimeSec: this.startTimeSec,
+      endTimeSec: this.timeSec,
+      dogDistanceM: this.stats.dogDistanceM,
+      hunterDistanceM: this.hunter.totalDistanceM,
+      searchTimeSec: this.stats.searchTimeSec,
+      nightTrailTimeSec: this.stats.nightTrailTimeSec,
+      driveTimeSec: this.stats.driveTimeSec,
+      barkingDriveTimeSec: this.stats.barkingDriveTimeSec,
+      lossTimeSec: this.stats.lossTimeSec,
+      jumpsCount: this.stats.jumpsCount,
+      lossesCount: this.stats.lossesCount,
+      solvedLossesCount: this.stats.solvedLossesCount,
+      hareSightingsCount: this.stats.hareSightingsCount,
+      shotsFired: this.stats.shotsFired,
+      cleanKillsCount: this.stats.cleanKillsCount,
+      woundedCount: this.stats.woundedCount,
+      harvestedCount: this.stats.harvestedCount,
+      dogFinalFatigue: this.dog.fatigue,
+      totalBarks: this.dog.barksTotal,
+    };
+  }
+
+  private addLog(category: EventLogEntry['category'], messageFi: string, devOnly: boolean): void {
+    this.logs.unshift({
+      id: this.nextLogId++,
+      timeSec: this.timeSec,
+      category,
+      messageFi,
+      devOnly,
+    });
+    if (this.logs.length > 200) {
+      this.logs.length = 200;
+    }
+  }
+
+  exportSnapshot(): EngineSnapshot {
+    const { visitedNodeIds, ...dogRest } = this.dog;
+    return {
+      seed: this.seed,
+      mapId: this.map.presetId,
+      rngState: this.rng.getState(),
+      weather: this.weather,
+      params: this.params,
+      hares: this.hares,
+      dog: {
+        ...dogRest,
+        visitedNodeIds: Array.from(visitedNodeIds),
+      },
+      hunter: this.hunter,
+      passSpots: this.passSpots,
+      markers: this.markers,
+      inspections: this.inspections,
+      logs: this.logs,
+      activeEncounter: this.activeEncounter,
+      shotRecords: this.shotRecords,
+      scent: this.scent.exportSnapshot(),
+      timeSec: this.timeSec,
+      startTimeSec: this.startTimeSec,
+      isNightSimulated: this.isNightSimulated,
+      isDayEnded: this.isDayEnded,
+      nextLogId: this.nextLogId,
+      stepCount: this.stepCount,
+      pruneTimerSec: this.pruneTimerSec,
+      stepAudioTimerSec: this.stepAudioTimerSec,
+      stats: { ...this.stats },
+    };
+  }
+
+  static fromSnapshot(snapshot: EngineSnapshot, audioCallbacks: AudioCallbacks = {}): SimulationEngine {
+    const engine = new SimulationEngine(
+      snapshot.seed,
+      snapshot.weather,
+      snapshot.params,
+      snapshot.dog.traits,
+      audioCallbacks,
+      true,
+      snapshot.mapId ?? 'salokangas'
+    );
+    engine.rng.setState(snapshot.rngState);
+    engine.hares = snapshot.hares;
+    engine.dog = {
+      ...snapshot.dog,
+      visitedNodeIds: new Set<number>(snapshot.dog.visitedNodeIds ?? []),
+    };
+    engine.hunter = snapshot.hunter;
+    engine.passSpots = snapshot.passSpots ?? [];
+    engine.markers = snapshot.markers ?? [];
+    engine.inspections = snapshot.inspections ?? [];
+    engine.logs = snapshot.logs ?? [];
+    engine.activeEncounter = snapshot.activeEncounter ?? null;
+    engine.shotRecords = snapshot.shotRecords ?? [];
+    engine.scent.importSnapshot(snapshot.scent);
+    engine.timeSec = snapshot.timeSec;
+    engine.startTimeSec = snapshot.startTimeSec;
+    engine.isNightSimulated = snapshot.isNightSimulated;
+    engine.isDayEnded = snapshot.isDayEnded;
+    engine.nextLogId = snapshot.nextLogId ?? 1;
+    engine.stepCount = snapshot.stepCount ?? 0;
+    engine.pruneTimerSec = snapshot.pruneTimerSec ?? 0;
+    engine.stepAudioTimerSec = snapshot.stepAudioTimerSec ?? 0;
+    engine.stats = {
+      ...snapshot.stats,
+      barkingDriveTimeSec: snapshot.stats.barkingDriveTimeSec ?? 0,
+    };
+    return engine;
+  }
+}
+
+export interface EngineSnapshot {
+  seed: number;
+  mapId?: MapPresetId;
+  rngState: number;
+  weather: WeatherPreset;
+  params: SimulationParams;
+  hares: HareState[];
+  dog: Omit<DogState, 'visitedNodeIds'> & { visitedNodeIds: number[] };
+  hunter: HunterState;
+  passSpots: PassSpot[];
+  markers: MapMarker[];
+  inspections: TrackInspectionResult[];
+  logs: EventLogEntry[];
+  activeEncounter: HuntingEncounter | null;
+  shotRecords: ShotRecord[];
+  scent: { nextNodeId: number; nodes: unknown[][] };
+  timeSec: number;
+  startTimeSec: number;
+  isNightSimulated: boolean;
+  isDayEnded: boolean;
+  nextLogId: number;
+  stepCount: number;
+  pruneTimerSec: number;
+  stepAudioTimerSec: number;
+  stats: {
+    dogDistanceM: number;
+    searchTimeSec: number;
+    nightTrailTimeSec: number;
+    driveTimeSec: number;
+    barkingDriveTimeSec?: number;
+    lossTimeSec: number;
+    jumpsCount: number;
+    lossesCount: number;
+    solvedLossesCount: number;
+    hareSightingsCount: number;
+    shotsFired: number;
+    cleanKillsCount: number;
+    woundedCount: number;
+    harvestedCount: number;
+  };
+}

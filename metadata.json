@@ -1,0 +1,6 @@
+{
+  "name": "Ajossa",
+  "description": "Suomalainen ajokoirametsästyssimulaattori: itsenäinen jäniksen ja ajokoiran käyttäytymissimulaatio, hajujälkimalli sekä GPS-koiratutka maastokartalla.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

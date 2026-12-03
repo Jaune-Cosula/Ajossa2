@@ -1,0 +1,336 @@
+import React, { useState } from 'react';
+import { BookOpen, Plus, Trash2, X } from 'lucide-react';
+import { LanguageSwitcher, useI18n } from '../i18n';
+import {
+  formatDurationLoc,
+  getDogBreedLoc,
+  getDogDescriptionLoc,
+  getDogSkillsLoc,
+  getExperienceLevelLoc,
+  getWeatherNameFromFi,
+  Language,
+  translateSimText,
+} from '../i18n/simTranslator';
+import { DOG_PRESETS } from '../sim/dogAi';
+import {
+  createKennelDogFromTraits,
+  createYoungTraineeDog,
+  KennelState,
+} from '../sim/kennel';
+import { KennelDog } from '../sim/types';
+import { formatClockTime } from '../sim/weather';
+
+interface KennelBoardProps {
+  kennel: KennelState;
+  onUpdateKennel: (next: KennelState) => void;
+  onSelectForHunt?: (dogId: string) => void;
+  allowSelection?: boolean;
+}
+
+function formatDateLoc(ms: number, lang: Language): string {
+  try {
+    return new Date(ms).toLocaleDateString(lang === 'en' ? 'en-US' : 'fi-FI', {
+      day: 'numeric',
+      month: 'numeric',
+      year: 'numeric',
+    });
+  } catch {
+    return '';
+  }
+}
+
+export const KennelBoard: React.FC<KennelBoardProps> = ({
+  kennel,
+  onUpdateKennel,
+  onSelectForHunt,
+  allowSelection = true,
+}) => {
+  const { lang, t } = useI18n();
+  const [inspectedId, setInspectedId] = useState<string>(kennel.selectedDogId);
+  const inspectedDog: KennelDog =
+    kennel.dogs.find((d) => d.id === inspectedId) ?? kennel.dogs[0];
+
+  const availablePresets = DOG_PRESETS.filter(
+    (p) => !kennel.dogs.some((kd) => kd.id === (p.id ?? p.name) || kd.traits.name === p.name)
+  );
+
+  const handleAddPreset = (presetIdx: number) => {
+    const preset = availablePresets[presetIdx];
+    if (!preset) return;
+    const newDog = createKennelDogFromTraits(preset, preset.id ?? preset.name.toLowerCase());
+    const nextDogs = [...kennel.dogs, newDog];
+    onUpdateKennel({
+      dogs: nextDogs,
+      selectedDogId: kennel.selectedDogId,
+    });
+    setInspectedId(newDog.id);
+  };
+
+  const handleAddYoungTrainee = () => {
+    const newDog = createYoungTraineeDog(kennel.dogs.map((d) => d.traits.name));
+    const nextDogs = [...kennel.dogs, newDog];
+    onUpdateKennel({
+      dogs: nextDogs,
+      selectedDogId: kennel.selectedDogId,
+    });
+    setInspectedId(newDog.id);
+  };
+
+  const handleRemoveDog = (dogId: string) => {
+    if (kennel.dogs.length <= 1) return;
+    const nextDogs = kennel.dogs.filter((d) => d.id !== dogId);
+    const nextSelected = kennel.selectedDogId === dogId ? nextDogs[0].id : kennel.selectedDogId;
+    onUpdateKennel({
+      dogs: nextDogs,
+      selectedDogId: nextSelected,
+    });
+    if (inspectedId === dogId) {
+      setInspectedId(nextDogs[0].id);
+    }
+  };
+
+  const skills = getDogSkillsLoc(inspectedDog.traits, lang);
+  const dogDesc = getDogDescriptionLoc(inspectedDog.traits, lang);
+
+  return (
+    <div className="grid gap-5 md:grid-cols-[270px_1fr]">
+      {/* Vasen sarake: Koiratarhan koirat ja rekrytointi */}
+      <div className="space-y-4">
+        <div>
+          <div className="text-xs font-semibold text-[#3C463F]">{t.myKennelCount(kennel.dogs.length)}</div>
+          <div className="mt-2 space-y-1.5">
+            {kennel.dogs.map((dog) => {
+              const isInspected = dog.id === inspectedDog.id;
+              const isSelected = dog.id === kennel.selectedDogId;
+              const barkMin = Math.round(dog.totalBarkingDriveTimeSec / 60);
+              return (
+                <div
+                  key={dog.id}
+                  className={`flex items-start justify-between gap-2 rounded-lg border px-3 py-2 text-xs transition-colors ${
+                    isInspected
+                      ? 'border-[#2F5233] bg-[#EDF3EE] text-[#1A201C]'
+                      : 'border-[#E1E5DF] bg-white text-[#3C463F] hover:border-[#BFC7BD]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInspectedId(dog.id);
+                      if (allowSelection && onSelectForHunt) {
+                        onSelectForHunt(dog.id);
+                      }
+                    }}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <div className="flex items-baseline justify-between gap-1.5">
+                      <span className="font-semibold text-[#1A201C]">
+                        {dog.traits.name}
+                        {isSelected ? t.selectedSuffix : ''}
+                      </span>
+                      <span className="font-mono text-[11px] text-[#5A655E]">
+                        {t.ageYearsShort(dog.traits.ageYears)}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[#4C5850]">
+                      {getExperienceLevelLoc(dog.traits.experience, lang)}
+                    </div>
+                    <div className="mt-0.5 font-mono text-[10px] text-[#66726A] tabular-nums">
+                      {t.kennelRowStats(dog.huntsCount, barkMin, dog.totalHarvested)}
+                    </div>
+                  </button>
+                  {kennel.dogs.length > 1 && (
+                    <button
+                      type="button"
+                      title={t.removeDogTitle}
+                      onClick={() => handleRemoveDog(dog.id)}
+                      className="mt-0.5 shrink-0 rounded p-1 text-[#7A847D] hover:bg-black/5 hover:text-[#991B1B]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Lisää koira tarhaan */}
+        <div className="rounded-lg border border-[#E1E5DF] bg-white p-3 space-y-2">
+          <div className="text-xs font-semibold text-[#1A201C]">{t.acquireDogTitle}</div>
+          <button
+            type="button"
+            onClick={handleAddYoungTrainee}
+            className="flex w-full items-center justify-center gap-1.5 rounded-md border border-[#2F5233]/35 bg-[#EDF3EE] px-2.5 py-2 text-xs font-semibold text-[#234127] transition-colors hover:bg-[#DFEBE1] whitespace-nowrap"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>{t.addYoungTrainee}</span>
+          </button>
+
+          {availablePresets.length > 0 && (
+            <div className="space-y-1 pt-1">
+              <div className="text-[11px] text-[#5A655E]">{t.otherPresetDogs}</div>
+              {availablePresets.map((p, idx) => (
+                <button
+                  key={p.id ?? p.name}
+                  type="button"
+                  onClick={() => handleAddPreset(idx)}
+                  className="flex w-full items-center justify-between rounded-md border border-[#E1E5DF] bg-[#FAFBF9] px-2.5 py-1.5 text-left text-[11px] hover:border-[#2F5233] hover:bg-[#F3F7F3]"
+                >
+                  <span className="font-medium text-[#1A201C]">
+                    + {p.name} ({t.ageYearsShort(p.ageYears)})
+                  </span>
+                  <span className="text-[#5A655E]">{getExperienceLevelLoc(p.experience, lang)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Oikea sarake: Koiran sanallinen taitoprofiili ja jahtipäiväkirja */}
+      <div className="space-y-4">
+        <div className="rounded-lg border border-[#E1E5DF] bg-white p-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h3 className="font-display text-base font-bold text-[#1A201C]">
+                {inspectedDog.traits.name} · {getDogBreedLoc(inspectedDog.traits.breed, lang)}
+              </h3>
+              <div className="text-xs text-[#5A655E]">
+                {t.ageYearsShort(inspectedDog.traits.ageYears)} · {getExperienceLevelLoc(inspectedDog.traits.experience, lang)}
+              </div>
+            </div>
+            {allowSelection && onSelectForHunt && inspectedDog.id !== kennel.selectedDogId && (
+              <button
+                type="button"
+                onClick={() => onSelectForHunt(inspectedDog.id)}
+                className="rounded-md bg-[#2F5233] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#254229] whitespace-nowrap"
+              >
+                {t.selectForHunt}
+              </button>
+            )}
+          </div>
+
+          {dogDesc && (
+            <p className="mt-2 text-xs leading-relaxed text-[#4C5850]">
+              {dogDesc}
+            </p>
+          )}
+
+          <div className="mt-3 grid gap-x-6 gap-y-2 border-t border-[#ECEFE9] pt-3 sm:grid-cols-2 text-xs">
+            {skills.map((s) => (
+              <div key={s.key}>
+                <div className="text-[11px] text-[#5A655E]">{s.label}</div>
+                <div className="font-medium text-[#1A201C]">{s.rating}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Koiran jahtipäiväkirja */}
+        <div className="rounded-lg border border-[#E1E5DF] bg-white p-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <BookOpen className="h-4 w-4 text-[#2F5233]" />
+              <h4 className="font-display text-sm font-bold text-[#1A201C]">
+                {t.huntDiaryCount(inspectedDog.history.length)}
+              </h4>
+            </div>
+            <span className="font-mono text-[11px] text-[#5A655E] tabular-nums">
+              {t.kennelTotals(
+                (inspectedDog.totalDistanceM / 1000).toFixed(1),
+                Math.round(inspectedDog.totalBarkingDriveTimeSec / 60)
+              )}
+            </span>
+          </div>
+
+          {inspectedDog.history.length === 0 ? (
+            <p className="mt-2.5 text-xs text-[#66726A]">
+              {t.noDiaryEntriesYet}
+            </p>
+          ) : (
+            <div className="mt-3 max-h-64 space-y-2.5 overflow-y-auto pr-1">
+              {inspectedDog.history.map((entry) => (
+                <div key={entry.id} className="rounded-md border border-[#ECEFE9] bg-[#FAFBF9] p-2.5 text-xs">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="font-semibold text-[#1A201C]">
+                      {formatDateLoc(entry.createdAtMs, lang)} · {entry.mapNameFi ? `${entry.mapNameFi} · ` : ''}
+                      {getWeatherNameFromFi(entry.weatherNameFi, lang)}
+                    </span>
+                    <span className="font-mono text-[11px] text-[#5A655E] tabular-nums">
+                      {formatClockTime(entry.startTimeSec)}–{formatClockTime(entry.endTimeSec)}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[11px] text-[#434D46] tabular-nums">
+                    <span>{t.diaryDriveMinutes}: {formatDurationLoc(entry.barkingDriveTimeSec, lang)}</span>
+                    <span>{t.diaryJumps}: {entry.jumpsCount}</span>
+                    <span>{t.diaryLosses}: {entry.solvedLossesCount}/{entry.lossesCount}</span>
+                    <span>{t.diaryHarvests}: {entry.harvestedCount}</span>
+                    <span>{t.diaryDistance}: {(entry.dogDistanceM / 1000).toFixed(1)} km</span>
+                  </div>
+                  {entry.improvementsFi.length > 0 && (
+                    <div className="mt-1.5 border-t border-[#E6EAE3] pt-1.5 text-[11px] font-medium text-[#2F5233]">
+                      {entry.improvementsFi.map((imp, idx) => (
+                        <div key={idx}>• {translateSimText(imp, lang)}</div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface KennelModalProps {
+  kennel: KennelState;
+  onUpdateKennel: (next: KennelState) => void;
+  onClose: () => void;
+}
+
+export const KennelModal: React.FC<KennelModalProps> = ({ kennel, onUpdateKennel, onClose }) => {
+  const { t } = useI18n();
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#141A16]/65 p-3 sm:p-4 backdrop-blur-xs">
+      <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[#D4D9D2] bg-[#FAFBF9] shadow-xl">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#E3E7E1] px-5 py-3.5 sm:px-6">
+          <div>
+            <h2 className="font-display text-lg font-bold text-[#1A201C]">
+              {t.kennelModalTitle}
+            </h2>
+            <p className="text-xs text-[#5A655E]">
+              {t.kennelModalSubtitle}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <LanguageSwitcher compact />
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-[#5A655E] hover:bg-[#ECEEE9] hover:text-[#1A201C]"
+              title={t.closeBtn}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto p-5 sm:p-6">
+          <KennelBoard kennel={kennel} onUpdateKennel={onUpdateKennel} allowSelection={false} />
+        </div>
+
+        <div className="flex shrink-0 justify-end border-t border-[#E3E7E1] bg-[#FAFBF9] px-5 py-3 sm:px-6">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg bg-[#28312B] px-5 py-2 text-xs font-semibold text-white hover:bg-[#1A201C]"
+          >
+            {t.closeBtn}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

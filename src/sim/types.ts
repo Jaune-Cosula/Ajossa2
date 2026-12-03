@@ -1,0 +1,402 @@
+export interface Vec2 {
+  x: number;
+  y: number;
+}
+
+/**
+ * Maastotyypit suomalaisessa metsästysmaastossa.
+ * Jokainen tyyppi vaikuttaa jänikseen, koiraan, hajujälkeen, näkyvyyteen, ääneen ja pelaajaan.
+ */
+export type TerrainType =
+  | 'KUUSIKKO'       // Tiheä kuusimetsä: hyvä suoja ja makuupaikat, vahva haju
+  | 'MANNIKKO'       // Avara kangasmännikkö: hyvä kulkea, kohtalainen haju
+  | 'SEKAMETSA'      // Sekametsä: monipuolinen ruoka ja suoja
+  | 'TAIMIKKO'       // Tiheä nuori taimikko: erinomainen piilo, vaikea näkyvyys, hidastaa ihmistä
+  | 'HAKKUU'         // Hakkuuaukea: hyvä näkyvyys, tuuli haihduttaa hajua nopeammin
+  | 'PELTO'          // Peltoaukea: hyvä ruokapaikka yöllä, näkyvä, tuulinen
+  | 'SUO'            // Suo / räme: märkä, pehmeä, hidastaa kulkua, haju käyttäytyy kosteuden mukaan
+  | 'METSATIE'       // Metsäautotie: nopea kulku, erittäin heikko hajujäljen säilyvyys!
+  | 'PELTOTIE'       // Peltotie: kapea peltojen välinen ajoura, nopea kulku, heikko hajujälki
+  | 'POLKU'          // Metsäpolku / ura: hyvä kulku, kohtalainen hajun säilyvyys
+  | 'OJA';           // Kuivatusoja / puro: katkaisee jälkeä, jänis voi loikata yli
+
+export type MapPresetId = 'salokangas' | 'peltokyla';
+
+export interface MapPreset {
+  id: MapPresetId;
+  nameFi: string;
+  subtitleFi: string;
+  descriptionFi: string;
+}
+
+export interface TerrainProperties {
+  id: TerrainType;
+  nameFi: string;
+  hunterSpeedMult: number;    // 0..1.5
+  dogSpeedMult: number;       // 0..1.4
+  hareSpeedMult: number;      // 0..1.4
+  scentInitialMult: number;   // Kuinka hyvin haju tarttuu maastoon (0.15 - 1.3)
+  scentDecayMult: number;     // >1 = haihtuu nopeammin, <1 = säilyy pidempään
+  visibilityMult: number;     // Näkyvyyskerroin (0.2 - 1.5)
+  soundAttenuation: number;   // Äänen vaimennuskerroin (0.7 - 1.35)
+  coverValue: number;         // Suojaisuus jänikselle (0 - 1)
+  foodValue: number;          // Ruokailuarvo yöllä (0 - 1)
+  beddingValue: number;       // Makuupaikan sopivuus (0 - 1)
+  trackVisibility: number;    // Kuinka hyvin ihmisen silmä erottaa jäljet (0 - 1)
+}
+
+export interface WeatherPreset {
+  id: string;
+  nameFi: string;
+  descriptionFi: string;
+  temperatureC: number;       // Lämpötila °C
+  humidity: number;           // Suhteellinen ilmankosteus 0..1
+  windSpeedMs: number;        // Tuulen nopeus m/s
+  windDirRad: number;         // Suunta jonne tuuli puhaltaa (rad)
+  rainIntensity: number;      // 0 = kuiva, 0.1..1 = sade
+  snowDepthCm: number;        // 0 = sula maa, >0 = lumipeite
+  sunriseMinutes: number;     // Auringonnousu minuutteina keskiyöstä (esim. 07:45 = 465)
+  sunsetMinutes: number;      // Auringonlasku minuutteina keskiyöstä (esim. 16:15 = 975)
+}
+
+/**
+ * Yksittäinen hajujälkisegmentti maastossa.
+ */
+export interface ScentNode {
+  id: number;
+  hareId: string;
+  x: number;
+  y: number;
+  createdAtSec: number;       // Simulaatioaika sekunteina (0 = keskiyö)
+  baseStrength: number;       // Alkuperäinen voimakkuus (0..1.5)
+  terrain: TerrainType;
+  isFlight: boolean;          // Pakenevan jäniksen kuuma jälki vs yöruokailujälki
+  isBacktrack?: boolean;      // Paluuperä-merkintä kehittäjätilaan
+  vx: number;                 // Kuljetun liikkeen suunta x
+  vy: number;                 // Kuljetun liikkeen suunta y
+}
+
+/**
+ * Yksittäinen jänisyksilö (Metsäjänis).
+ */
+export type HareBehaviorState =
+  | 'YOLIKE'          // Yöllinen ruokailu ja liikehdintä
+  | 'MAKUULLA'        // Päivämakuu piilossa
+  | 'VAROVAINEN'      // Kuulostelee / valpastunut makuulla
+  | 'PAKO_AJO'        // Aktiivinen pako koiran edellä
+  | 'PALUUPERA'       // Palaa omia jälkiään ja tekee sivuloikan
+  | 'PIILOSSA';       // Pysähtynyt tiheikköön kuuntelemaan ajon jäädessä jälkeen
+
+export type HareSpecies = 'METSAJANIS' | 'RUSAKKO';
+
+export interface HareProfile {
+  id: string;
+  species?: HareSpecies;
+  nameFi: string;
+  ageYears: number;
+  experience: number;         // 0..1 (vaikuttaa paluuperiin, teiden käyttöön, oveluuteen)
+  boldness: number;           // 0..1 (lähteekö aikaisin vai päästääkö koiran lähelle)
+  roadAffinity: number;       // 0..1 (taipumus juosta teitä pitkin)
+  homeCenter: Vec2;
+  homeRadius: number;
+  secondaryCenter: Vec2;
+  feedingSpots: Vec2[];
+  beddingSpots: Vec2[];
+}
+
+export interface HareState {
+  profile: HareProfile;
+  pos: Vec2;
+  heading: number;
+  speedMs: number;
+  behavior: HareBehaviorState;
+  energy: number;             // 0..1
+  stress: number;             // 0..1
+  lastThreatPos: Vec2 | null;
+  lastThreatTimeSec: number;
+  targetPos: Vec2;
+  waypoints: Vec2[];
+  backtrackRemainingSec: number;
+  backtrackDir: Vec2;
+  lastFlushTimeSec: number;
+  lastBacktrackTimeSec: number;
+  pauseRemainingSec: number;
+  trailRecordTimer: number;
+  truePath: Vec2[];           // Todellinen kuljettu reitti (kehittäjätila & jälkianalyysi)
+  nightPath: Vec2[];          // Yöjäljet
+  sightingsCount: number;
+  lastSightedSec: number;
+  lastEncounterSec: number;
+  isWounded: boolean;
+  woundSeverity: number;      // 0..1
+  isCollapsed: boolean;       // Haavakko lyyhistynyt tiheikköön
+  isHarvested: boolean;
+  harvestedAtSec?: number;
+  dogVerifiedHarvest: boolean;
+}
+
+/**
+ * Koiran kaikki 9 toimintatilaa.
+ */
+export type DogStateMode =
+  | 'KYTKETTYNA'
+  | 'VAPAA_HAKU'
+  | 'YOJALJEN_SELVITYS'
+  | 'YLOSOTTO'
+  | 'AJO'
+  | 'HUKKA'
+  | 'HUKKATYOSKENTELY'
+  | 'HAUN_JATKAMINEN'
+  | 'PALUU';
+
+export type DogBreedId = 'suomenajokoira' | 'venajanajokoira' | 'beagle' | 'mayrakoira';
+
+/**
+ * Koiran yksilölliset ominaisuudet (laajennettava rotu- ja urajärjestelmää varten).
+ */
+export interface DogTraits {
+  id?: string;
+  breedId?: DogBreedId;
+  name: string;
+  breed: string;
+  ageYears: number;
+  descriptionFi?: string;
+  experience: number;         // 0..1
+  haunLaajuus: number;        // 0..1 (kuinka kauas irtoaa hakemaan, esim. 150m - 650m)
+  haunTehokkuus: number;      // 0..1 (kuinka järjestelmällisesti kattaa suojaisat maastot)
+  jaljenvainu: number;        // 0..1 (kuinka herkkä nenä vanhalle ja heikolle hajulle)
+  ilmavainu: number;          // 0..1 (taipumus hakea ja kiertää ilmavainulla vs. puhtaasti jälkitarkka)
+  yojaljenSelvitys: number;   // 0..1 (kyky ratkoa yön risteäviä jälkiä oikeaan suuntaan)
+  ajonopeus: number;          // 0..1 (ajovauhti, m/s skaalautuu)
+  ajovarmuus: number;         // 0..1 (kuinka hyvin pysyy tiukalla jäljellä tekemättä yliheittoja)
+  hukkatyoskentely: number;   // 0..1 (kyky selvittää hukka systemaattisesti)
+  haukkuherkkyys: number;     // 0..1 (kuinka herkästi antaa ääntä yöjäljellä / ajossa / hukalla)
+  haukunKuuluvuus: number;    // 0..1 (äänen kantavuus metreinä)
+  metsastysinto: number;      // 0..1 (halu hakea ja jatkaa haun jälkeen)
+  sitkeys: number;            // 0..1 (kuinka kauan jaksaa yrittää hukkaa ennen luovutusta)
+  tottelevaisuus: number;     // 0..1 (vastaako kutsuun ajon tai haun aikana)
+  yhteydenpito: number;       // 0..1 (käykö tarkistamassa ohjaajan haun aikana)
+  kestavyys: number;          // 0..1 (fyysinen kunto ja väsymyksen vastustuskyky)
+}
+
+export interface DogPerceivedScent {
+  nodeId: number;
+  hareId: string;
+  x: number;
+  y: number;
+  effectiveStrength: number;
+  ageSec: number;
+  isFlight: boolean;
+  score: number;
+}
+
+export interface DogState {
+  traits: DogTraits;
+  mode: DogStateMode;
+  pos: Vec2;
+  heading: number;
+  speedMs: number;
+  fatigue: number;            // 0..1 (kertyy päivän aikana)
+  currentTarget: Vec2 | null;
+  lastStrongScentPos: Vec2 | null;
+  lastStrongScentTimeSec: number;
+  activeHareId: string | null;
+  visitedNodeIds: Set<number>;
+  recentTrack: Vec2[];        // Koiran muistama oma reitti hukkapaluuta varten
+  truePath: Vec2[];           // Todellinen reitti jälkianalyysiin
+  searchCenter: Vec2;
+  searchAngle: number;
+  searchRadius: number;
+  lossStartTimeSec: number;
+  lossDurationSec: number;
+  lossSearchRing: number;
+  lossOriginPos: Vec2 | null;
+  lossReason: string;
+  recallOrdered: boolean;
+  recallResistanceTimer: number;
+  remuBurstRemainingSec: number;
+  remuCooldownSec: number;
+  releasePoint: Vec2 | null;
+  perceivedScents: DogPerceivedScent[];
+  barkTimerSec: number;
+  lastBarkTimeSec: number;
+  lastBarkIntensity: number;  // 0..1
+  barksTotal: number;
+  // GPS-kaulapanta (päivittyy määräajoin, ei reaaliaikaisesti!)
+  gpsLastPingSec: number;
+  gpsPos: Vec2;
+  gpsSpeedMs: number;
+  gpsTrack: { x: number; y: number; timeSec: number; barkRate: number }[];
+  gpsBarksInInterval: number;
+}
+
+export interface HunterState {
+  pos: Vec2;
+  targetPos: Vec2 | null;
+  heading: number;
+  speedMs: number;
+  isWaiting: boolean;
+  totalDistanceM: number;
+  path: Vec2[];
+  activePassId: string | null;
+}
+
+export interface PassAssessment {
+  terrain: TerrainType;
+  terrainNameFi: string;
+  elevationM: number;
+  visibilityRangeM: number;
+  soundLabelFi: string;
+  nearCorridorLabelFi: string | null;
+  summaryFi: string;
+}
+
+export interface PassSpot {
+  id: string;
+  name: string;
+  pos: Vec2;
+  createdAtSec: number;
+  assessment: PassAssessment;
+}
+
+export interface MapMarker {
+  id: string;
+  label: string;
+  kind: 'JALKIHAVAINTO' | 'MERKINTA';
+  pos: Vec2;
+  createdAtSec: number;
+  note: string;
+}
+
+export interface TrackInspectionResult {
+  id: string;
+  pos: Vec2;
+  timeSec: number;
+  found: boolean;
+  summaryFi: string;
+  freshnessLabelFi: string;
+  directionHintFi: string;
+}
+
+export interface EventLogEntry {
+  id: number;
+  timeSec: number;
+  category: 'KOIRA' | 'JANIS' | 'METSASTAJA' | 'HUKKA' | 'HAVAINTO';
+  messageFi: string;
+  devOnly: boolean;
+}
+
+/**
+ * Kehittäjätilassa säädettävät simulaatioparametrit.
+ */
+export interface SimulationParams {
+  scentDecayRateMult: number;      // 0.3 .. 2.5 (oletus 1.0)
+  dogNoseSensitivityMult: number;  // 0.5 .. 2.0 (oletus 1.0)
+  hareBacktrackFreqMult: number;   // 0.0 .. 2.5 (oletus 1.0)
+  gpsIntervalSec: number;          // 3 .. 30 s (oletus 8 s)
+  autoSlowdownOnDrive: boolean;    // Hidastaa 1x kun koiran haukku lähestyy pelaajaa
+  hareCount: number;               // 2 .. 6
+}
+
+export type ShotOutcomeKind = 'KAATO' | 'HAAVAKKO' | 'OHI';
+
+export interface HuntingEncounter {
+  id: string;
+  hareId: string;
+  startedAtSec: number;
+  distanceM: number;
+  hareSpeedMs: number;
+  terrainNameFi: string;
+  coverFactor: number;
+  hunterSteady: boolean;
+  dogBehindLineDanger: boolean;
+  dogDistToHareM: number;
+  shotQualityLabelFi: string;
+}
+
+export interface ShotRecord {
+  id: string;
+  timeSec: number;
+  pos: Vec2;
+  distanceM: number;
+  outcome: ShotOutcomeKind;
+  messageFi: string;
+}
+
+export interface DaySummary {
+  seed: number;
+  mapId?: MapPresetId;
+  mapNameFi?: string;
+  weatherNameFi: string;
+  startTimeSec: number;
+  endTimeSec: number;
+  dogDistanceM: number;
+  hunterDistanceM: number;
+  searchTimeSec: number;
+  nightTrailTimeSec: number;
+  driveTimeSec: number;
+  barkingDriveTimeSec: number;
+  lossTimeSec: number;
+  jumpsCount: number;
+  lossesCount: number;
+  solvedLossesCount: number;
+  hareSightingsCount: number;
+  shotsFired: number;
+  cleanKillsCount: number;
+  woundedCount: number;
+  harvestedCount: number;
+  dogFinalFatigue: number;
+  totalBarks: number;
+}
+
+export interface HuntLogEntry {
+  id: string;
+  createdAtMs: number;
+  dogId: string;
+  dogName: string;
+  seed: number;
+  mapId?: MapPresetId;
+  mapNameFi?: string;
+  weatherNameFi: string;
+  startTimeSec: number;
+  endTimeSec: number;
+  dogDistanceM: number;
+  hunterDistanceM: number;
+  searchTimeSec: number;
+  nightTrailTimeSec: number;
+  driveTimeSec: number;
+  barkingDriveTimeSec: number;
+  lossTimeSec: number;
+  jumpsCount: number;
+  lossesCount: number;
+  solvedLossesCount: number;
+  shotsFired: number;
+  harvestedCount: number;
+  cleanKillsCount: number;
+  woundedCount: number;
+  totalBarks: number;
+  improvementsFi: string[];
+}
+
+export interface KennelDog {
+  id: string;
+  traits: DogTraits;
+  huntsCount: number;
+  totalDriveTimeSec: number;
+  totalBarkingDriveTimeSec: number;
+  totalHarvested: number;
+  totalDistanceM: number;
+  history: HuntLogEntry[];
+}
+
+export type TimeSpeedOption = 0 | 1 | 2 | 5 | 10 | 20;
+
+export type TestScenarioId =
+  | 'STANDARD_MORNING'
+  | 'NIGHT_TRAIL_WORK'
+  | 'HARE_JUMP_AND_DRIVE'
+  | 'BACKTRACK_LOSS'
+  | 'ROAD_LOSS'
+  | 'SOLVED_LOSS'
+  | 'FAILED_LOSS'
+  | 'DOG_RETURN';

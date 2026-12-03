@@ -1,0 +1,734 @@
+import { describeDogSkills, describeExperienceLevelFi } from '../sim/kennel';
+import {
+  DogStateMode,
+  DogTraits,
+  EventLogEntry,
+  HareBehaviorState,
+  HuntingEncounter,
+  MapPresetId,
+  PassAssessment,
+  TerrainType,
+  TestScenarioId,
+  TrackInspectionResult,
+} from '../sim/types';
+import { formatDuration, getWindDirectionNameFi, TERRAIN_TABLE } from '../sim/weather';
+
+export type Language = 'fi' | 'en';
+
+export const MAP_EN: Record<MapPresetId, { name: string; subtitle: string; description: string }> = {
+  salokangas: {
+    name: 'Salokangas',
+    subtitle: 'Classic woodland terrain',
+    description:
+      'Expansive spruce forests, dense sapling stands, bog hollows, pine ridges, and forest roads. Classic mountain hare backcountry.',
+  },
+  peltokyla: {
+    name: 'Peltokylä',
+    subtitle: 'Open fields & farm tracks',
+    description:
+      'Cultivated fields, straight farm tracks, and main ditches nestled among woodland islands. Rich rural terrain for field edges and future European hare hunts.',
+  },
+};
+
+export const WEATHER_EN: Record<string, { name: string; description: string }> = {
+  kuulas_syysaamu: {
+    name: 'Crisp autumn morning',
+    description: 'Damp moss and calm air at +2 °C. Excellent scenting conditions for night trails and driving.',
+  },
+  ensilumi: {
+    name: 'First snow & light frost',
+    description: 'Thin 4 cm snow cover at -3 °C. Tracks stand out clearly on the ground and scent holds steady.',
+  },
+  sateinen_lokakuu: {
+    name: 'Rainy October',
+    description: 'Gray drizzle at +5 °C and gusty wind. Rain washes overnight trails away rapidly.',
+  },
+  kirea_pakkanen: {
+    name: 'Bitter frost morning',
+    description: 'Dry -11 °C frost with 14 cm of snow. Dry air makes scent work more demanding for the hound.',
+  },
+  tuulinen_marraskuu: {
+    name: 'Windy November',
+    description: 'Cold +1 °C and a brisk 7 m/s wind. Scent drifts crosswind and barking carries poorly into a headwind.',
+  },
+};
+
+export const TERRAIN_EN: Record<TerrainType, string> = {
+  KUUSIKKO: 'Spruce forest',
+  MANNIKKO: 'Pine heath',
+  SEKAMETSA: 'Mixed forest',
+  TAIMIKKO: 'Dense sapling stand',
+  HAKKUU: 'Clearcut',
+  PELTO: 'Field',
+  SUO: 'Mire / bog',
+  METSATIE: 'Forest road',
+  PELTOTIE: 'Farm track',
+  POLKU: 'Forest path',
+  OJA: 'Ditch',
+};
+
+export const DOG_MODE_EN: Record<DogStateMode, string> = {
+  KYTKETTYNA: 'On leash',
+  VAPAA_HAKU: 'Free search',
+  YOJALJEN_SELVITYS: 'Cold trailing',
+  YLOSOTTO: 'Jumping hare',
+  AJO: 'In drive',
+  HUKKA: 'Check / loss',
+  HUKKATYOSKENTELY: 'Working loss',
+  HAUN_JATKAMINEN: 'Resuming search',
+  PALUU: 'Returning',
+};
+
+export const HARE_BEHAVIOR_EN: Record<HareBehaviorState, string> = {
+  YOLIKE: 'Night feeding',
+  MAKUULLA: 'Bedded',
+  VAROVAINEN: 'Alert',
+  PAKO_AJO: 'Fleeing drive',
+  PALUUPERA: 'Backtracking',
+  PIILOSSA: 'Hiding',
+};
+
+export const SCENARIO_EN: Record<TestScenarioId, { name: string; description: string }> = {
+  STANDARD_MORNING: {
+    name: 'Standard morning & search',
+    description: 'Overnight trails pre-simulated, hound on leash by the forest road.',
+  },
+  NIGHT_TRAIL_WORK: {
+    name: 'Working a night trail',
+    description: 'Hound released right near a 2-hour-old overnight trail.',
+  },
+  HARE_JUMP_AND_DRIVE: {
+    name: 'Hare jump & drive',
+    description: 'Hound approaches a bedded hare along a fresh trail.',
+  },
+  BACKTRACK_LOSS: {
+    name: 'Backtrack-induced loss',
+    description: 'Experienced hare performs a double-back and side-leap ahead of the hound.',
+  },
+  ROAD_LOSS: {
+    name: 'Forest road loss',
+    description: 'Hare takes to a gravel forest road where scent fades rapidly.',
+  },
+  SOLVED_LOSS: {
+    name: 'Successful check recovery',
+    description: 'Hound loses the line near dense cover and casts to recover it.',
+  },
+  FAILED_LOSS: {
+    name: 'Failed check recovery',
+    description: 'Rainy weather and a long road run cause the check to fail and trigger a fresh search.',
+  },
+  DOG_RETURN: {
+    name: 'Hound returning to hunter',
+    description: 'Hunter recalls a tired, far-ranging hound.',
+  },
+};
+
+export const LOG_CATEGORY_EN: Record<EventLogEntry['category'], string> = {
+  KOIRA: 'HOUND',
+  HUKKA: 'LOSS',
+  JANIS: 'HARE',
+  METSASTAJA: 'HUNTER',
+  HAVAINTO: 'SIGHTING',
+};
+
+const DOG_DESC_EN: Record<string, string> = {
+  reki: 'Balanced and persistent all-rounder. Searches calmly through spruce stands, voices moderately on night trails, and works checks steadily.',
+  tahti: 'Extremely close-trailing, tight-voiced veteran bitch. Works night trails calmly nose-to-ground, paces itself as the hare pulls ahead, and holds the line reliably.',
+  vilkas: 'Air-scenting, fast-paced young male. Casts briskly around night trails to flush the hare, gives voice readily, and drives at a brisk pace.',
+  kajo: 'Close-trailing hound with an exceptional nose for cold tracks. Follows faint overnight trails methodically before jumping the hare.',
+};
+
+const TRAINEE_DESC_FI =
+  'Nuori ja lupaava ajokoiran alku. Taidot ovat vielä hiomattomat, mutta kokemus ja onnistumiset metsässä kehittävät siitä varman ajurin.';
+const TRAINEE_DESC_EN =
+  'Young and promising hound prospect. Skills are still raw, but field experience and successful drives will develop it into a reliable hunter.';
+
+const EXP_LEVEL_EN: Record<string, string> = {
+  'Kokenut konkari': 'Experienced veteran',
+  'Varma-otteinen aikuinen': 'Steady adult',
+  'Kehittyvä nuori koira': 'Developing young hound',
+  'Kokematon tulokas': 'Inexperienced novice',
+};
+
+const SKILL_LABEL_EN: Record<string, string> = {
+  search: 'Search',
+  nose: 'Night trail & nose',
+  style: 'Trailing style',
+  speed: 'Drive pace',
+  driveSure: 'Line steadiness',
+  bark: 'Voice looseness',
+  loss: 'Check work',
+  grit: 'Grit & drive passion',
+  obedience: 'Obedience',
+};
+
+const SKILL_RATING_EN: Record<string, string> = {
+  'Laaja ja erittäin järjestelmällinen': 'Wide-ranging and highly methodical',
+  'Laaja ja määrätietoinen': 'Wide and purposeful',
+  'Kohtuullisen laaja': 'Moderately wide',
+  'Suppea, hakee vielä varmuutta': 'Close-working, still building confidence',
+
+  'Huippuvainu, selvittää kylmätkin yöjäljet': 'Top nose, solves even stone-cold night trails',
+  'Varma ja jälkitarkka': 'Reliable and track-true',
+  'Selvittää tavalliset yöjäljet': 'Handles standard night trails',
+  'Epävarma vanhoilla jäljillä': 'Uncertain on older trails',
+
+  'Ilmavainuinen (kiertelee ja remuaa)': 'Air-scenting (casts & ranges boldly)',
+  'Tasapainoinen jälki- ja ilmavainu': 'Balanced ground and air scenting',
+  'Erittäin jälkitarkka (nenä maassa)': 'Close ground-trailing (nose down)',
+
+  'Vauhdikas': 'Fast-paced',
+  'Reipas perusvauhti': 'Brisk steady pace',
+  'Rauhallinen ja varma': 'Calm and measured',
+  'Verkkainen': 'Unhurried',
+
+  'Erittäin varma pysymään uralla': 'Very sure to stay on the line',
+  'Vakaa ja luotettava': 'Steady and dependable',
+  'Kohtalainen, yliheittoja sattuu': 'Moderate, prone to overshooting turns',
+  'Hapuileva tiukoissa käännöksissä': 'Tentative on sharp turns',
+
+  'Herkkähaukkuinen': 'Free-tongued (loose)',
+  'Maltillinen herättelijä': 'Measured cold-trailer',
+  'Tiukahko, haukkuu vain tuoretta': 'Tight-voiced, barks mostly on fresh scent',
+  'Erittäin tiukka': 'Very tight-voiced',
+
+  'Erinomainen hukkien selvittäjä': 'Exceptional check solver',
+  'Varma ja järjestelmällinen': 'Steady and methodical',
+  'Selvittää helpoimmat hukat': 'Solves straightforward checks',
+  'Hakee vielä rutiinia hukilla': 'Still building check-work routine',
+
+  'Periksiantamaton työmyyrä': 'Relentless worker',
+  'Sitkeä ja innokas': 'Persistent and eager',
+  'Kelvollinen työinto': 'Decent working drive',
+  'Luovuttaa herkemmin pitkällä hukalla': 'Gives up sooner on long checks',
+
+  'Erittäin ohjaajahakuinen': 'Very handler-responsive',
+  'Tottelee kutsua hyvin': 'Obeys recall well',
+  'Kuulee kutsun hausta, ajossa itsepäinen': 'Recalls from search, stubborn in drive',
+  'Vahvatahtoinen ja itsepäinen': 'Strong-willed and independent',
+};
+
+const HARE_NAME_EN: Record<string, string> = {
+  'Haapamäen jänis': 'Haapamäki Hare',
+  'Korvensuon vanha uros': 'Korvensuo Old Buck',
+  'Ristisalon naaras': 'Ristisalo Doe',
+  'Kalliorinteen nuori jänis': 'Kalliorinne Young Hare',
+  'Sammalkorven jänis': 'Sammalkorpi Hare',
+  'Alapellon kulkija': 'Alapelto Roamer',
+};
+
+const DIR_TO_EN: Record<string, string> = {
+  itään: 'east',
+  kaakkoon: 'southeast',
+  etelään: 'south',
+  lounaaseen: 'southwest',
+  länteen: 'west',
+  luoteeseen: 'northwest',
+  pohjoiseen: 'north',
+  koilliseen: 'northeast',
+};
+
+const DIR_FROM_EN: Record<string, string> = {
+  Pohjoisesta: 'From north',
+  Koillisesta: 'From northeast',
+  Idästä: 'From east',
+  Kaakosta: 'From southeast',
+  Etelästä: 'From south',
+  Lounaasta: 'From southwest',
+  Lännestä: 'From west',
+  Luoteesta: 'From northwest',
+};
+
+const DIR_AT_EN: Record<string, string> = {
+  Vieressä: 'Right nearby',
+  Idässä: 'East',
+  Kaakossa: 'Southeast',
+  Etelässä: 'South',
+  Lounaassa: 'Southwest',
+  Lännessä: 'West',
+  Luoteessa: 'Northwest',
+  Pohjoisessa: 'North',
+  Koillisessa: 'Northeast',
+};
+
+const TERRAIN_LOWER_TO_EN: Record<string, string> = Object.fromEntries(
+  (Object.keys(TERRAIN_TABLE) as TerrainType[]).map((k) => [
+    TERRAIN_TABLE[k].nameFi.toLowerCase(),
+    TERRAIN_EN[k].toLowerCase(),
+  ])
+);
+
+const SOUND_LABEL_EN: Record<string, string> = {
+  'Hyvä kuuluvuus': 'Good audibility',
+  'Kohtalainen kuuluvuus': 'Moderate audibility',
+  'Vaimentava peitteisyys': 'Muffling cover',
+};
+
+const CORRIDOR_LABEL_EN: Record<string, string> = {
+  'Peltotien reuna / ylityslinja': 'Farm track edge / crossing line',
+  'Metsätien ylityslinja': 'Forest road crossing line',
+  'Polku-ura lähistöllä': 'Path corridor nearby',
+  'Ojanvarsi / ylityskohta': 'Ditch bank / crossing point',
+  'Metsän ja pellon reuna': 'Forest & field edge',
+  'Taimikon reuna avaraan maastoon': 'Sapling edge facing open terrain',
+};
+
+const FRESHNESS_EN: Record<string, string> = {
+  'Ei havaintoa': 'No sighting',
+  'Hyvin tuore jälki': 'Very fresh track',
+  'Tuoreehko aamujälki': 'Fairly fresh morning track',
+  Yöjälki: 'Overnight trail',
+  'Vanha yöjälki': 'Old overnight trail',
+  'Kulunut vanha jälki': 'Faint old track',
+};
+
+const SHOT_QUALITY_EN: Record<string, string> = {
+  'Koira ampumalinjalla!': 'Hound in line of fire!',
+  'Erittäin hyvä hollipaikka': 'Excellent stand shot',
+  'Hyvä ampumatilanne': 'Good shot opportunity',
+  'Pitkä tai peitteinen hollipaikka': 'Long or covered shot',
+  'Äärirajoilla (> 40 m)': 'Extreme range (> 40 m)',
+};
+
+const LOSS_REASON_EN: Record<string, string> = {
+  'Ylösottopaikalta ei löytynyt jatkojälkeä': 'No continuing trail found from the jump spot',
+  'Jälki katkesi tai heikkeni yli koiran vainukynnyksen': 'Trail broke or faded below the hound’s scent threshold',
+  'Jälki katosi metsätiellä': 'Trail faded on the forest road',
+  'Jälki katosi peltotiellä': 'Trail faded on the farm track',
+  'Jälki katkesi ojan ylityksessä': 'Trail broke at a ditch crossing',
+  'Jäniksen paluuperä ja sivuloikka katkaisivat jäljen': 'Hare’s double-back and side-leap broke the trail',
+  'Sivuloikka suon laidassa': 'Side-leap along the bog edge',
+  'Sade huuhtoi jäljen tiellä': 'Rain washed the trail off the road',
+};
+
+export function getMapPresetLoc(id: MapPresetId, lang: Language, fallbackNameFi: string, fallbackSubFi: string, fallbackDescFi: string) {
+  if (lang === 'fi') {
+    return { name: fallbackNameFi, subtitle: fallbackSubFi, description: fallbackDescFi };
+  }
+  return MAP_EN[id] ?? { name: fallbackNameFi, subtitle: fallbackSubFi, description: fallbackDescFi };
+}
+
+export function getWeatherLoc(id: string, lang: Language, fallbackNameFi: string, fallbackDescFi: string) {
+  if (lang === 'fi') {
+    return { name: fallbackNameFi, description: fallbackDescFi };
+  }
+  return WEATHER_EN[id] ?? { name: fallbackNameFi, description: fallbackDescFi };
+}
+
+export function getTerrainNameLoc(terrain: TerrainType, lang: Language): string {
+  return lang === 'fi' ? TERRAIN_TABLE[terrain].nameFi : TERRAIN_EN[terrain];
+}
+
+export function getDogModeNameLoc(mode: DogStateMode, lang: Language, fallbackFi: string): string {
+  return lang === 'fi' ? fallbackFi : DOG_MODE_EN[mode] ?? fallbackFi;
+}
+
+export function getHareBehaviorLoc(behavior: HareBehaviorState, lang: Language): string {
+  return lang === 'fi' ? behavior : HARE_BEHAVIOR_EN[behavior] ?? behavior;
+}
+
+export function getDogBreedLoc(breed: string, lang: Language): string {
+  if (lang === 'fi') return breed;
+  if (breed === 'Suomenajokoira') return 'Finnish Hound';
+  return breed;
+}
+
+export function getDogDescriptionLoc(traits: DogTraits, lang: Language): string {
+  const fi = traits.descriptionFi ?? '';
+  if (lang === 'fi' || !fi) return fi;
+  if (traits.id && DOG_DESC_EN[traits.id]) return DOG_DESC_EN[traits.id];
+  if (fi === TRAINEE_DESC_FI) return TRAINEE_DESC_EN;
+  return fi;
+}
+
+export function getExperienceLevelLoc(exp: number, lang: Language): string {
+  const fi = describeExperienceLevelFi(exp);
+  if (lang === 'fi') return fi;
+  return EXP_LEVEL_EN[fi] ?? fi;
+}
+
+export function getDogSkillsLoc(traits: DogTraits, lang: Language): { key: string; label: string; rating: string }[] {
+  const items = describeDogSkills(traits);
+  if (lang === 'fi') {
+    return items.map((it) => ({ key: it.key, label: it.labelFi, rating: it.ratingFi }));
+  }
+  return items.map((it) => ({
+    key: it.key,
+    label: SKILL_LABEL_EN[it.key] ?? it.labelFi,
+    rating: SKILL_RATING_EN[it.ratingFi] ?? it.ratingFi,
+  }));
+}
+
+export function getScenarioLoc(id: TestScenarioId, lang: Language, fallbackNameFi: string, fallbackDescFi: string) {
+  if (lang === 'fi') return { name: fallbackNameFi, description: fallbackDescFi };
+  return SCENARIO_EN[id] ?? { name: fallbackNameFi, description: fallbackDescFi };
+}
+
+export function getHareNameLoc(nameFi: string, lang: Language): string {
+  if (lang === 'fi') return nameFi;
+  return HARE_NAME_EN[nameFi] ?? nameFi;
+}
+
+export function formatDurationLoc(seconds: number, lang: Language): string {
+  if (lang === 'fi') return formatDuration(seconds);
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  if (h > 0) return `${h} h ${m} min`;
+  if (m > 0) return `${m} min ${sec} s`;
+  return `${sec} s`;
+}
+
+export function getWindDirectionLoc(rad: number, lang: Language): string {
+  const fi = getWindDirectionNameFi(rad);
+  if (lang === 'fi') return fi;
+  return DIR_FROM_EN[fi] ?? fi;
+}
+
+export function getCompassAtLoc(fiDir: string, lang: Language): string {
+  if (lang === 'fi') return fiDir;
+  return DIR_AT_EN[fiDir] ?? fiDir;
+}
+
+export function getMoveDirectionLoc(fiMoveSummary: string, lang: Language): string {
+  if (lang === 'fi') return fiMoveSummary;
+  if (fiMoveSummary === 'Kytkettynä') return 'On leash';
+  if (fiMoveSummary === 'Pyörii paikallaan') return 'Circling in place';
+  if (fiMoveSummary === 'Paikallaan') return 'Stationary';
+  const m = /^Suunta (.+)$/.exec(fiMoveSummary);
+  if (m) {
+    return `Heading ${DIR_TO_EN[m[1]] ?? m[1]}`;
+  }
+  return fiMoveSummary;
+}
+
+export function getPassAssessmentLoc(a: PassAssessment, lang: Language) {
+  if (lang === 'fi') {
+    return {
+      terrainName: a.terrainNameFi,
+      soundLabel: a.soundLabelFi,
+      nearCorridorLabel: a.nearCorridorLabelFi,
+      summary: a.summaryFi,
+    };
+  }
+  const terrainName = TERRAIN_EN[a.terrain] ?? a.terrainNameFi;
+  const soundLabel = SOUND_LABEL_EN[a.soundLabelFi] ?? a.soundLabelFi;
+  const nearCorridorLabel = a.nearCorridorLabelFi
+    ? CORRIDOR_LABEL_EN[a.nearCorridorLabelFi] ?? a.nearCorridorLabelFi
+    : null;
+  const parts = [terrainName, `sight ~${a.visibilityRangeM} m`, soundLabel.toLowerCase()];
+  if (nearCorridorLabel) parts.push(nearCorridorLabel.toLowerCase());
+  return {
+    terrainName,
+    soundLabel,
+    nearCorridorLabel,
+    summary: `${parts.join(' · ')}.`,
+  };
+}
+
+export function getTrackInspectionLoc(res: TrackInspectionResult, lang: Language) {
+  if (lang === 'fi') {
+    return {
+      summary: res.summaryFi,
+      freshnessLabel: res.freshnessLabelFi,
+      directionHint: res.directionHintFi,
+    };
+  }
+  let summary = res.summaryFi;
+  if (res.summaryFi === 'Maastossa ei erotu jäniksen jälkiä tällä kohdalla.') {
+    summary = 'No hare tracks visible at this spot.';
+  } else {
+    const m = /^Löytyi (\d+) jälkipainallusta \((.+)\)\.$/.exec(res.summaryFi);
+    if (m) {
+      const terrainEn = TERRAIN_LOWER_TO_EN[m[2]] ?? m[2];
+      summary = `Found ${m[1]} track impressions (${terrainEn}).`;
+    }
+  }
+
+  const freshnessLabel = FRESHNESS_EN[res.freshnessLabelFi] ?? res.freshnessLabelFi;
+
+  let directionHint = res.directionHintFi;
+  if (res.directionHintFi === 'Risteäviä jälkiä, suunta epävarma') {
+    directionHint = 'Crossing tracks, direction uncertain';
+  } else {
+    const dm = /^Kulku suuntaan (.+)$/.exec(res.directionHintFi);
+    if (dm) {
+      directionHint = `Heading ${DIR_TO_EN[dm[1]] ?? dm[1]}`;
+    }
+  }
+
+  return { summary, freshnessLabel, directionHint };
+}
+
+export function getShotQualityLoc(labelFi: string, lang: Language): string {
+  if (lang === 'fi') return labelFi;
+  return SHOT_QUALITY_EN[labelFi] ?? labelFi;
+}
+
+export function getLossReasonLoc(reasonFi: string, lang: Language): string {
+  if (lang === 'fi') return reasonFi;
+  return LOSS_REASON_EN[reasonFi] ?? reasonFi;
+}
+
+export function getPassNameLoc(name: string, lang: Language): string {
+  if (lang === 'fi') return name;
+  const m = /^Passi (\d+)$/.exec(name);
+  return m ? `Stand ${m[1]}` : name;
+}
+
+export function getMarkerLabelLoc(label: string, lang: Language): string {
+  if (lang === 'fi') return label;
+  const exact: Record<string, string> = {
+    'Kaato (haavakko)': 'Harvest (wounded)',
+    'Kaato (koira löysi)': 'Harvest (hound found)',
+    Kaato: 'Clean kill',
+    Haavakko: 'Wounded',
+    Ohilaukaus: 'Miss',
+    Jänishavainto: 'Hare sighting',
+    Merkintä: 'Marker',
+    ...FRESHNESS_EN,
+  };
+  return exact[label] ?? label;
+}
+
+function translateWeatherNameInText(nameFi: string): string {
+  for (const [, v] of Object.entries(WEATHER_EN)) {
+    if (nameFi === v.name) return v.name;
+  }
+  const map: Record<string, string> = {
+    'Kuulas syysaamu': WEATHER_EN.kuulas_syysaamu.name,
+    'Ensilumi ja pikkupakkanen': WEATHER_EN.ensilumi.name,
+    'Sateinen lokakuu': WEATHER_EN.sateinen_lokakuu.name,
+    'Kireä pakkasaamu': WEATHER_EN.kirea_pakkanen.name,
+    'Tuulinen marraskuu': WEATHER_EN.tuulinen_marraskuu.name,
+  };
+  return map[nameFi] ?? nameFi;
+}
+
+export function getWeatherNameFromFi(nameFi: string, lang: Language): string {
+  if (lang === 'fi') return nameFi;
+  return translateWeatherNameInText(nameFi);
+}
+
+/**
+ * Translates canonical Finnish simulation messages, shot records, event logs,
+ * and kennel diary improvement notes dynamically for display in English.
+ */
+export function translateSimText(textFi: string, lang: Language): string {
+  if (lang === 'fi' || !textFi) return textFi;
+
+  // 1. Exact static strings
+  const exactMap: Record<string, string> = {
+    'Testitilanne: Koira laskettu irti yöjäljen tuntumaan.': 'Scenario: Hound released near an overnight trail.',
+    'Testitilanne: Koira lähestyy makuulla olevaa jänistä.': 'Scenario: Hound approaching a bedded hare.',
+    'Testitilanne: Jänis teki paluuperän ja sivuloikan.': 'Scenario: Hare made a double-back and side-leap.',
+    'Testitilanne: Jänis nousi metsätielle.': 'Scenario: Hare ran onto a forest road.',
+    'Testitilanne: Kutsuit väsyneen koiran luoksesi.': 'Scenario: You recalled the tired hound.',
+    'Hämärä laskeutui metsään. Metsästyspäivä päättyi.': 'Dusk fell over the forest. The hunting day has ended.',
+    'Tilanne meni ohi — jänis katosi näkyvistä.': 'Opportunity passed — the hare vanished from sight.',
+    'Annoit jäniksen mennä ampumatta.': 'You let the hare pass without shooting.',
+    'Päätit metsästyspäivän.': 'You ended the hunting day.',
+    'Koira kuuli kutsun ja kääntyi palaamaan.': 'Hound heard the recall and turned to return.',
+    'Maastossa ei erotu jäniksen jälkiä tällä kohdalla.': 'No hare tracks visible at this spot.',
+    'Haku sai lisää varmuutta ja laajuutta.': 'Search gained extra confidence and range.',
+    'Vainun käyttö ja yöjäljen selvitys terävöityivät.': 'Scenting and night-trail work sharpened.',
+    'Ajovarmuus ja uralla pysyminen paranivat.': 'Drive steadiness and line-holding improved.',
+    'Hukkatyöskentely sai lisää järjestelmällisyyttä.': 'Check work became more methodical.',
+    'Sitkeys ja fyysinen kestävyys vahvistuivat.': 'Grit and physical stamina grew stronger.',
+    'Yhteistyö ja kuuliaisuus paranivat.': 'Cooperation and responsiveness improved.',
+  };
+  if (exactMap[textFi]) return exactMap[textFi];
+
+  // 2. Arrival log
+  let m = /^Saavuit metsästysalueelle \(([^,]+), ([^)]+)\)\. Koira on kytkettynä\.$/.exec(textFi);
+  if (m) {
+    return `Arrived at the hunting grounds (${m[1]}, ${translateWeatherNameInText(m[2])}). Hound is on leash.`;
+  }
+
+  // 3. Sighting & shot messages
+  m = /^Näköhavainto! Jänis ylitti maastokohdan (\d+) metrin päässä\.$/.exec(textFi);
+  if (m) return `Visual sighting! Hare crossed an opening ${m[1]} m away.`;
+
+  m = /^Ampumatilanne! Jänis hollilla \((\d+) m, ([^)]+)\)\.$/.exec(textFi);
+  if (m) {
+    const tEn = TERRAIN_LOWER_TO_EN[m[2]] ?? m[2];
+    return `Shot opportunity! Hare in range (${m[1]} m, ${tEn}).`;
+  }
+
+  m = /^Puhdas kaato \((\d+) m\)! Jänis jäi paikalleen\.$/.exec(textFi);
+  if (m) return `Clean kill (${m[1]} m)! The hare dropped on the spot.`;
+
+  m = /^Haavakko \((\d+) m\)! Jänis sai osuman ja pakeni tiheikköön\.$/.exec(textFi);
+  if (m) return `Wounded hare (${m[1]} m)! The hare was hit and bolted into thick cover.`;
+
+  m = /^Ohilaukaus \((\d+) m\)! Jänis säikähti ja pakeni kovaa vauhtia\.$/.exec(textFi);
+  if (m) return `Missed shot (${m[1]} m)! The hare spooked and fled at full speed.`;
+
+  m = /^Löysit haavoittuneen jäniksen \(([^)]+)\) tiheiköstä ja saalis varmistui\.$/.exec(textFi);
+  if (m) return `Found the wounded hare (${getHareNameLoc(m[1], 'en')}) in thick cover and recovered the bag.`;
+
+  // 4. Hunter commands & pass spots
+  m = /^Laskit koiran \(([^)]+)\) irti hakuun\.$/.exec(textFi);
+  if (m) return `Released ${m[1]} off-leash to search.`;
+
+  m = /^Kutsuvat pillillä koiraa \(([^)]+)\) luokse\.$/.exec(textFi);
+  if (m) return `Whistled to recall ${m[1]}.`;
+
+  m = /^Koira on liian kaukana kytkettäväksi \((\d+) m\)\.$/.exec(textFi);
+  if (m) return `Hound is too far to leash (${m[1]} m).`;
+
+  m = /^Otit koiran \(([^)]+)\) kiinni ja kytkit hihnaan\.$/.exec(textFi);
+  if (m) return `Caught ${m[1]} and put back on leash.`;
+
+  m = /^Merkitsit passipaikan \(([^)]+)\): (.+)$/.exec(textFi);
+  if (m) {
+    const spotEn = getPassNameLoc(m[1], 'en');
+    // translate summary segments if needed
+    const parts = m[2].replace(/\.$/, '').split(' · ').map((part) => {
+      if (TERRAIN_LOWER_TO_EN[part.toLowerCase()]) {
+        const key = Object.keys(TERRAIN_EN).find((k) => TERRAIN_TABLE[k as TerrainType].nameFi === part) as TerrainType | undefined;
+        return key ? TERRAIN_EN[key] : part;
+      }
+      const visM = /^näköetäisyys ~(\d+) m$/.exec(part);
+      if (visM) return `sight ~${visM[1]} m`;
+      const soundMatch = Object.entries(SOUND_LABEL_EN).find(([fi]) => fi.toLowerCase() === part);
+      if (soundMatch) return soundMatch[1].toLowerCase();
+      const corrMatch = Object.entries(CORRIDOR_LABEL_EN).find(([fi]) => fi.toLowerCase() === part);
+      if (corrMatch) return corrMatch[1].toLowerCase();
+      return part;
+    });
+    return `Marked stand (${spotEn}): ${parts.join(' · ')}.`;
+  }
+
+  // 5. Track inspection log
+  m = /^(Löytyi \d+ jälkipainallusta \([^)]+\)\.) ([^.]+)\. ([^.]+)\.$/.exec(textFi);
+  if (m) {
+    const subM = /^Löytyi (\d+) jälkipainallusta \(([^)]+)\)\.$/.exec(m[1]);
+    const sumEn = subM ? `Found ${subM[1]} track impressions (${TERRAIN_LOWER_TO_EN[subM[2]] ?? subM[2]}).` : m[1];
+    const freshEn = FRESHNESS_EN[m[2]] ?? m[2];
+    const dm = /^Kulku suuntaan (.+)$/.exec(m[3]);
+    const dirEn = dm
+      ? `Heading ${DIR_TO_EN[dm[1]] ?? dm[1]}`
+      : m[3] === 'Risteäviä jälkiä, suunta epävarma'
+      ? 'Crossing tracks, direction uncertain'
+      : m[3];
+    return `${sumEn} ${freshEn}. ${dirEn}.`;
+  }
+
+  // 6. Dog AI events
+  m = /^Hukka: (.+)\.$/.exec(textFi);
+  if (m) return `Check / loss: ${LOSS_REASON_EN[m[1]] ?? m[1]}.`;
+
+  m = /^(.+) saapui kaadolle ja kääntyy palaamaan\.$/.exec(textFi);
+  if (m) return `${m[1]} reached the downed hare and is turning back.`;
+
+  m = /^(.+) löysi haavoittuneen jäniksen ja saalis varmistui!$/.exec(textFi);
+  if (m) return `${m[1]} found the wounded hare and secured the recovery!`;
+
+  m = /^(.+) jatkaa työskentelyä kutsusta huolimatta\.$/.exec(textFi);
+  if (m) return `${m[1]} keeps working despite the recall.`;
+
+  m = /^(.+) sai näköhavainnon ja nosti jäniksen ylös!$/.exec(textFi);
+  if (m) return `${m[1]} spotted and jumped the hare!`;
+
+  m = /^(.+) osui aivan tuoreelle jäljelle\.$/.exec(textFi);
+  if (m) return `${m[1]} struck a steaming-hot trail.`;
+
+  m = /^(.+) löysi yöjäljen \(ikä ~(\d+) min\)\.$/.exec(textFi);
+  if (m) return `${m[1]} found a night trail (age ~${m[2]} min).`;
+
+  m = /^(.+) nosti jäniksen makuulta!$/.exec(textFi);
+  if (m) return `${m[1]} jumped the hare from its form!`;
+
+  m = /^(.+) sai ajetun jäniksen jäljen alle 5 min iässä ja jatkoi ajohaukkua\.$/.exec(textFi);
+  if (m) return `${m[1]} recovered the chased hare's trail under 5 min old and resumed drive barking.`;
+
+  m = /^(.+) otti kuuman jäljen ja nosti jäniksen\.$/.exec(textFi);
+  if (m) return `${m[1]} took a hot trail and jumped the hare.`;
+
+  m = /^(.+) alkoi kiertää aluetta vauhdilla ilmavainulla \("remuaminen"\)\.$/.exec(textFi);
+  if (m) return `${m[1]} began briskly quartering the area by air scent.`;
+
+  m = /^(.+) palasi tarkempaan yöjäljen selvitykseen\.$/.exec(textFi);
+  if (m) return `${m[1]} returned to closer ground-trailing on the night trail.`;
+
+  m = /^(.+) jätti kylmenneen yöjäljen ja siirtyi hakuun\.$/.exec(textFi);
+  if (m) return `${m[1]} left the cold night trail and resumed searching.`;
+
+  m = /^(.+) on täydessä ajossa!$/.exec(textFi);
+  if (m) return `${m[1]} is in full drive!`;
+
+  m = /^(.+) etenee nyt kylmenneellä jäljellä äänettä\.$/.exec(textFi);
+  if (m) return `${m[1]} is now working a cold trail silently.`;
+
+  m = /^(.+) aloitti hukkatyöskentelyn\.$/.exec(textFi);
+  if (m) return `${m[1]} began working the loss.`;
+
+  m = /^(.+) selvitti hukan (\d+) sekunnissa ja jatkaa ajoa haukulla!$/.exec(textFi);
+  if (m) return `${m[1]} solved the loss in ${m[2]} seconds and continues driving with voice!`;
+
+  m = /^(.+) selvitti hukan (\d+) sekunnissa ja seuraa kylmennyttä jälkeä\.$/.exec(textFi);
+  if (m) return `${m[1]} solved the loss in ${m[2]} seconds and follows the cooled trail.`;
+
+  m = /^(.+) nosti piilotelleen jäniksen uudelleen ajoon!$/.exec(textFi);
+  if (m) return `${m[1]} jumped the hiding hare back into drive!`;
+
+  m = /^(.+) ei selvittänyt hukkaa ja jatkoi itsenäistä hakua\.$/.exec(textFi);
+  if (m) return `${m[1]} gave up the loss and resumed independent search.`;
+
+  m = /^(.+) luovutti pitkän hukan jälkeen ja lähti palaamaan\.$/.exec(textFi);
+  if (m) return `${m[1]} quit after a long loss and started returning.`;
+
+  m = /^(.+) palasi metsästäjän luokse ja on otettavissa kiinni\.$/.exec(textFi);
+  if (m) return `${m[1]} returned to you and can now be leashed.`;
+
+  // 7. Hare AI dev events
+  m = /^(.+) karkottui makuulta \((\d+) m päästä\)\.$/.exec(textFi);
+  if (m) return `${getHareNameLoc(m[1], 'en')} flushed from its form (${m[2]} m away).`;
+
+  m = /^(.+) lähti liikkeelle tiheiköstä\.$/.exec(textFi);
+  if (m) return `${getHareNameLoc(m[1], 'en')} slipped out of thick cover.`;
+
+  m = /^(.+) lähti uudelleen liikkeelle piilosta\.$/.exec(textFi);
+  if (m) return `${getHareNameLoc(m[1], 'en')} bolted again from hiding.`;
+
+  m = /^(.+) väisti vastaan tulleen uhan sivuloikalla\.$/.exec(textFi);
+  if (m) return `${getHareNameLoc(m[1], 'en')} evaded an oncoming threat with a side-leap.`;
+
+  m = /^(.+) teki paluuperän ja (\d+) m sivuloikan\.$/.exec(textFi);
+  if (m) return `${getHareNameLoc(m[1], 'en')} executed a double-back and ${m[2]} m side-leap.`;
+
+  m = /^(.+) \(haavakko\) lyyhistyi tiheikköön\.$/.exec(textFi);
+  if (m) return `${getHareNameLoc(m[1], 'en')} (wounded) collapsed into cover.`;
+
+  m = /^(.+) pysähtyi kuuntelemaan tiheikköön\.$/.exec(textFi);
+  if (m) return `${getHareNameLoc(m[1], 'en')} stopped to listen in thick cover.`;
+
+  // 8. Kennel progression improvements
+  m = /^Kokemustaso nousi: ([^→]+) → ([^.]+)\.$/.exec(textFi);
+  if (m) {
+    const before = EXP_LEVEL_EN[m[1].trim()] ?? m[1].trim();
+    const after = EXP_LEVEL_EN[m[2].trim()] ?? m[2].trim();
+    return `Experience level rose: ${before} → ${after}.`;
+  }
+
+  m = /^(.+) sai arvokasta metsästyskokemusta\.$/.exec(textFi);
+  if (m) return `${m[1]} gained valuable hunting experience.`;
+
+  const impMap: [RegExp, string][] = [
+    [/^Haku kehittyi: (.+)\.$/, 'Search'],
+    [/^Yöjälki ja vainu kehittyi: (.+)\.$/, 'Night trail & nose'],
+    [/^Ajovarmuus kehittyi: (.+)\.$/, 'Line steadiness'],
+    [/^Hukkatyöskentely kehittyi: (.+)\.$/, 'Check work'],
+    [/^Tottelevaisuus kehittyi: (.+)\.$/, 'Obedience'],
+  ];
+  for (const [re, label] of impMap) {
+    const im = re.exec(textFi);
+    if (im) {
+      return `${label} improved: ${SKILL_RATING_EN[im[1]] ?? im[1]}.`;
+    }
+  }
+
+  return textFi;
+}

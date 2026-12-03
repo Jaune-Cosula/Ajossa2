@@ -1,0 +1,641 @@
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import { Language } from './simTranslator';
+
+export const LANG_STORAGE_KEY = 'ajossa_lang_v1';
+
+interface TranslationDict {
+  appSubtitle: string;
+  tabLaunch: string;
+  tabKennel: (count: number) => string;
+  selectMapLabel: string;
+  selectWeatherLabel: string;
+  seedLabel: string;
+  rollNewSeed: string;
+  dayConditionsTitle: string;
+  humidity: string;
+  snowDepth: string;
+  wind: string;
+  rain: string;
+  rainYes: string;
+  rainNo: string;
+  chooseDogFromKennel: string;
+  manageKennel: string;
+  ageYearsShort: (age: number) => string;
+  huntsAndDriveShort: (hunts: number, barkMin: number) => string;
+  resumeHuntBtn: string;
+  startHuntBtn: (dogName: string) => string;
+
+  // Kennel
+  myKennelCount: (count: number) => string;
+  selectedSuffix: string;
+  kennelRowStats: (hunts: number, barkMin: number, harvests: number) => string;
+  removeDogTitle: string;
+  acquireDogTitle: string;
+  addYoungTrainee: string;
+  otherPresetDogs: string;
+  selectForHunt: string;
+  huntDiaryCount: (count: number) => string;
+  kennelTotals: (km: string, barkMin: number) => string;
+  noDiaryEntriesYet: string;
+  diaryDriveMinutes: string;
+  diaryJumps: string;
+  diaryLosses: string;
+  diaryHarvests: string;
+  diaryDistance: string;
+  kennelModalTitle: string;
+  kennelModalSubtitle: string;
+  closeBtn: string;
+
+  // Top Header & Controls
+  headerConditions: (
+    mapName: string,
+    weatherName: string,
+    tempStr: string,
+    windDir: string,
+    windSpeed: string,
+    daylight: string
+  ) => string;
+  pauseLabel: string;
+  kennelDiaryHeaderBtn: string;
+  kennelDiaryHeaderTitle: string;
+  soundOn: string;
+  soundMuted: string;
+  muteTitle: string;
+  unmuteTitle: string;
+  devModeBtn: string;
+  endDayBtn: string;
+
+  // Map Tools & Hover
+  zoomInTitle: string;
+  zoomOutTitle: string;
+  centerHunterTitle: string;
+  centerDogGpsTitle: string;
+  replayBarTitle: string;
+  replayHares: string;
+  replayDog: string;
+  replayHunter: string;
+  showSummaryBtn: string;
+  newDayBtn: string;
+  elevUnit: string;
+  hoverPassPrefix: string;
+
+  // Tabs & GPS Radar
+  tabRadarControls: string;
+  tabDevView: string;
+  dogRadarTitle: (name: string) => string;
+  dogLeashed: string;
+  dogLoose: string;
+  gpsDistance: string;
+  gpsSpeed: string;
+  barkInfo: string;
+  silent: string;
+  barkRateUnit: string;
+  lastBarkAgo: (sec: number) => string;
+  noBarks: string;
+  dogDistanceTraveled: string;
+  hunterDistance: (km: string) => string;
+  barkingDriveMinutes: string;
+  jumpsCountSub: (n: number) => string;
+  dogBarksTotal: string;
+  barksUnit: (n: number) => string;
+  accumulatedBarkTime: string;
+
+  // Bark Timeline
+  barkHistoryTitle: string;
+  peakLabel: (rate: number) => string;
+  barkTimelineAria: string;
+  barkHoverUnit: (rate: number) => string;
+  barkLegend: string;
+
+  // Field Actions & Pass Spots & Logs
+  fieldActionsTitle: string;
+  hunterMoving: string;
+  hunterStill: string;
+  mapClickActionLabel: string;
+  toolMove: string;
+  toolPass: string;
+  toolMarker: string;
+  defaultMarkerLabel: string;
+  defaultMarkerNote: (x: number, y: number) => string;
+  releaseDogBtn: string;
+  recallAgainBtn: string;
+  recallDogBtn: string;
+  leashDogBtn: (canLeash: boolean) => string;
+  inspectTracksBtn: string;
+  holdStillBtn: string;
+  trackSightingTitle: string;
+  passSpotsTitle: (n: number) => string;
+  passSightApprox: (m: number) => string;
+  removePassTitle: string;
+  observationsTitle: string;
+  noObservationsYet: string;
+
+  // Encounter Overlay
+  encounterTitle: string;
+  coverOpen: string;
+  coverHalf: string;
+  coverDense: string;
+  distanceLabel: string;
+  terrainLabel: string;
+  shooterLabel: string;
+  shooterSteady: string;
+  shooterMoving: string;
+  assessmentLabel: string;
+  dogInLineWarning: (distM: number) => string;
+  shootBtn: string;
+  letPassBtn: string;
+
+  // Day Summary Modal
+  summaryTitle: string;
+  summarySubtitle: string;
+  summaryHuntingTime: string;
+  summaryMapWeatherSeed: string;
+  summaryDogDist: string;
+  summaryHunterDist: string;
+  summaryFreeSearch: string;
+  summaryNightTrail: string;
+  summaryJumps: string;
+  summaryDriveTime: string;
+  summaryBarkingDriveTime: string;
+  summaryLosses: string;
+  summarySightings: string;
+  summaryShots: string;
+  summaryHarvests: string;
+  summaryHarvestBreakdown: (total: number, clean: number, wounded: number) => string;
+  summaryTotalBarks: string;
+  summaryTotalBarksVal: (n: number) => string;
+  summaryFatigue: string;
+  pcsUnit: (n: number) => string;
+  progressionTitle: (dogName: string) => string;
+  progressionTestNotice: string;
+  progressionTooShortNotice: string;
+  progressionNoBreakthrough: string;
+  inspectRoutesBtn: string;
+  newHuntingDayBtn: string;
+
+  // Developer Panel
+  devDogAiState: string;
+  devTrueSpeed: string;
+  devFatigue: string;
+  devPerceivedScents: string;
+  devRecallActive: string;
+  yes: string;
+  no: string;
+  devLossReason: (reason: string, sec: number) => string;
+  devMapLayers: string;
+  devShowScent: string;
+  devShowHareRanges: string;
+  devSimulatedHares: (n: number) => string;
+  devStressSpeed: (stressPct: number, kmh: string) => string;
+  devSimParams: string;
+  devScentDecay: string;
+  devDogNose: string;
+  devBacktrackFreq: string;
+  devGpsInterval: string;
+  devTestScenarios: string;
+  devTestScenariosSub: string;
+  devAiLog: string;
+}
+
+const FI_DICT: TranslationDict = {
+  appSubtitle: 'Suomalainen ajokoirametsästyssimulaattori · 3 × 3 km maasto',
+  tabLaunch: 'Lähtö jahtiin',
+  tabKennel: (count) => `Koiratarha & Päiväkirjat (${count})`,
+  selectMapLabel: 'Valitse metsästysalue (kartta)',
+  selectWeatherLabel: 'Valitse päivän sääolosuhde',
+  seedLabel: 'Maaston ja yön siemenluku',
+  rollNewSeed: 'Arvo uusi',
+  dayConditionsTitle: 'Päivän olosuhteet',
+  humidity: 'Ilmankosteus',
+  snowDepth: 'Lumipeite',
+  wind: 'Tuuli',
+  rain: 'Sade',
+  rainYes: 'Sadetta',
+  rainNo: 'Poutaa',
+  chooseDogFromKennel: 'Valitse koira omasta tarhasta',
+  manageKennel: 'Hallinnoi tarhaa →',
+  ageYearsShort: (age) => `${age} v`,
+  huntsAndDriveShort: (hunts, barkMin) => `${hunts} jahtia · ${barkMin} min ajoa`,
+  resumeHuntBtn: 'Jatka nykyistä jahtia',
+  startHuntBtn: (dogName) => `Aloita metsästyspäivä (${dogName})`,
+
+  myKennelCount: (count) => `Oma koiratarha (${count})`,
+  selectedSuffix: ' · valittu',
+  kennelRowStats: (hunts, barkMin, harvests) => `${hunts} jahtia · ${barkMin} min ajoa · ${harvests} kaatoa`,
+  removeDogTitle: 'Poista koira tarhasta',
+  acquireDogTitle: 'Hanki koira tarhaan',
+  addYoungTrainee: 'Nuori koulutettava suomenajokoira',
+  otherPresetDogs: 'Muut valmiit koirat:',
+  selectForHunt: 'Valitse jahtiin',
+  huntDiaryCount: (count) => `Jahtipäiväkirja (${count})`,
+  kennelTotals: (km, barkMin) => `Yht. ${km} km · ${barkMin} min ajoa`,
+  noDiaryEntriesYet:
+    'Ei vielä kirjattuja jahtipäiviä. Päättyneet metsästyspäivät ja koiran kehitysaskeleet tallentuvat tänne automaattisesti.',
+  diaryDriveMinutes: 'Ajominuutit',
+  diaryJumps: 'Ylösotot',
+  diaryLosses: 'Hukat',
+  diaryHarvests: 'Kaadot',
+  diaryDistance: 'Matka',
+  kennelModalTitle: 'Koiratarha ja jahtipäiväkirjat',
+  kennelModalSubtitle: 'Tarkastele koirien sanallisia taitoja, kokemusta ja menneitä metsästyspäiviä.',
+  closeBtn: 'Sulje',
+
+  headerConditions: (mapName, weatherName, tempStr, windDir, windSpeed, daylight) =>
+    `${mapName} · ${weatherName} · ${tempStr} °C · Tuuli ${windDir.toLowerCase()} ${windSpeed} m/s · Valoisaa ${daylight}`,
+  pauseLabel: 'Tauko',
+  kennelDiaryHeaderBtn: 'Tarha & Päiväkirja',
+  kennelDiaryHeaderTitle: 'Avaa koiratarha ja jahtipäiväkirjat',
+  soundOn: 'Ääni',
+  soundMuted: 'Mykkä',
+  muteTitle: 'Mykistä äänet',
+  unmuteTitle: 'Ota äänet käyttöön',
+  devModeBtn: 'Kehittäjätila',
+  endDayBtn: 'Lopeta päivä',
+
+  zoomInTitle: 'Lähennä',
+  zoomOutTitle: 'Loitonna',
+  centerHunterTitle: 'Keskitä metsästäjään',
+  centerDogGpsTitle: 'Keskitä koiran GPS-pisteeseen',
+  replayBarTitle: 'Reittien jälkianalyysi:',
+  replayHares: 'Violetti = Jäniksen reitit',
+  replayDog: 'Punainen = Koiran reitti',
+  replayHunter: 'Sininen = Metsästäjä',
+  showSummaryBtn: 'Näytä yhteenveto',
+  newDayBtn: 'Uusi päivä',
+  elevUnit: 'm mpy',
+  hoverPassPrefix: 'Passi: näkyvyys',
+
+  tabRadarControls: 'Koiratutka & Toimet',
+  tabDevView: 'Kehittäjänäkymä',
+  dogRadarTitle: (name) => `Koiratutka · ${name}`,
+  dogLeashed: 'Kytkettynä',
+  dogLoose: 'Irti maastossa',
+  gpsDistance: 'Etäisyys (GPS)',
+  gpsSpeed: 'Nopeus (GPS)',
+  barkInfo: 'Haukkutieto',
+  silent: 'Hiljainen',
+  barkRateUnit: 'h/min',
+  lastBarkAgo: (sec) => `Viimeksi ${sec} s sitten`,
+  noBarks: 'Ei haukkuja',
+  dogDistanceTraveled: 'Koiran kulkema matka',
+  hunterDistance: (km) => `Metsästäjä ${km} km`,
+  barkingDriveMinutes: 'Ajominuutit (haukulla)',
+  jumpsCountSub: (n) => `Ylösottoja ${n} kpl`,
+  dogBarksTotal: 'Koiran haukut',
+  barksUnit: (n) => `${n} kpl`,
+  accumulatedBarkTime: 'Kertynyt haukkuaika',
+
+  barkHistoryTitle: 'Haukkuhistoria (15 min)',
+  peakLabel: (rate) => `Huippu ${rate} h/min`,
+  barkTimelineAria: 'Koiran haukkutiheys viimeisen 15 minuutin ajalta',
+  barkHoverUnit: (rate) => `${rate} haukkua/min`,
+  barkLegend: 'Pun. = ajo · Ruusu = herättely',
+
+  fieldActionsTitle: 'Toiminnot maastossa',
+  hunterMoving: 'Liikkeessä',
+  hunterStill: 'Paikallaan',
+  mapClickActionLabel: 'Kartan klikkaustoiminto',
+  toolMove: 'Siirry',
+  toolPass: 'Passi',
+  toolMarker: 'Merkintä',
+  defaultMarkerLabel: 'Merkintä',
+  defaultMarkerNote: (x, y) => `Karttapiste ${x}, ${y}`,
+  releaseDogBtn: 'Päästä koira irti',
+  recallAgainBtn: 'Kutsu uudelleen',
+  recallDogBtn: 'Kutsu koiraa',
+  leashDogBtn: (canLeash) => (canLeash ? 'Ota kiinni' : 'Ota kiinni (alle 28 m)'),
+  inspectTracksBtn: 'Tutki jäljet',
+  holdStillBtn: 'Odota paikallaan',
+  trackSightingTitle: 'Jälkihavainto',
+  passSpotsTitle: (n) => `Passipaikat (${n})`,
+  passSightApprox: (m) => `näkö ~${m} m`,
+  removePassTitle: 'Poista passipaikka',
+  observationsTitle: 'Havainnot',
+  noObservationsYet: 'Ei kirjattuja havaintoja vielä.',
+
+  encounterTitle: 'Ampumatilanne · Jänis hollilla',
+  coverOpen: 'Avoin',
+  coverHalf: 'Puolipeitteinen',
+  coverDense: 'Tiheä suoja',
+  distanceLabel: 'Etäisyys',
+  terrainLabel: 'Maasto',
+  shooterLabel: 'Ampuja',
+  shooterSteady: 'Paikallaan (vakaa)',
+  shooterMoving: 'Liikkeessä',
+  assessmentLabel: 'Arvio',
+  dogInLineWarning: (distM) => `Varoitus: Koira on lähellä ampumalinjaa (${distM} m jäniksestä).`,
+  shootBtn: 'Ammu (haulikko)',
+  letPassBtn: 'Anna mennä',
+
+  summaryTitle: 'Metsästyspäivän yhteenveto',
+  summarySubtitle: 'Tarkastele koiran työskentelyä ja maastopäivän kulkua tai vertaa reittejä kartalla.',
+  summaryHuntingTime: 'Metsästysaika',
+  summaryMapWeatherSeed: 'Kartta, sää ja siemenluku',
+  summaryDogDist: 'Koiran kulkema matka',
+  summaryHunterDist: 'Metsästäjän kulkema matka',
+  summaryFreeSearch: 'Vapaa haku',
+  summaryNightTrail: 'Yöjäljen selvittäminen',
+  summaryJumps: 'Ylösotot',
+  summaryDriveTime: 'Aktiivinen ajoaika',
+  summaryBarkingDriveTime: 'Ajominuutit (haukulla)',
+  summaryLosses: 'Hukat (selvitetyt / kaikki)',
+  summarySightings: 'Jänishavainnot',
+  summaryShots: 'Ammutut laukaukset',
+  summaryHarvests: 'Saalis (kaadot)',
+  summaryHarvestBreakdown: (total, clean, wounded) => `${total} kpl (${clean} puhdasta, ${wounded} haavakkoa)`,
+  summaryTotalBarks: 'Koiran haukkujen määrä',
+  summaryTotalBarksVal: (n) => `${n} haukkua`,
+  summaryFatigue: 'Koiran rasitus päivän lopussa',
+  pcsUnit: (n) => `${n} kpl`,
+  progressionTitle: (dogName) => `Koiran kehitys ja päiväkirja (${dogName})`,
+  progressionTestNotice: 'Testitilanteen tuloksia ei kirjata koiratarhan päiväkirjaan.',
+  progressionTooShortNotice:
+    'Jahti kirjattiin päiväkirjaan, mutta lyhyestä kestosta johtuen uusia taitokehityksiä ei vielä kertynyt.',
+  progressionNoBreakthrough: 'Jahti kirjattiin koiran päiväkirjaan. Tällä kertaa ei tullut uusia läpimurtoja taidoissa.',
+  inspectRoutesBtn: 'Tarkastele reittejä kartalla',
+  newHuntingDayBtn: 'Uusi metsästyspäivä',
+
+  devDogAiState: 'Koiran sisäinen tekoälytila',
+  devTrueSpeed: 'Todellinen vauhti',
+  devFatigue: 'Väsymys',
+  devPerceivedScents: 'Havaitut jäljet',
+  devRecallActive: 'Kutsu päällä',
+  yes: 'Kyllä',
+  no: 'Ei',
+  devLossReason: (reason, sec) => `Hukan syy: ${reason} (${sec} s)`,
+  devMapLayers: 'Karttatasot (kehittäjätila)',
+  devShowScent: 'Näytä hajujäljet (voimakkuus ja ikä)',
+  devShowHareRanges: 'Näytä jänisten elinalueet ja makuut',
+  devSimulatedHares: (n) => `Simuloidut jänikset (${n} kpl)`,
+  devStressSpeed: (stressPct, kmh) => `Stressi ${stressPct}% · ${kmh} km/h`,
+  devSimParams: 'Simulaatioparametrit',
+  devScentDecay: 'Hajun haihtumisnopeus',
+  devDogNose: 'Koiran vainuherkkyys',
+  devBacktrackFreq: 'Jäniksen paluuperätiheys',
+  devGpsInterval: 'GPS-paikannusväli',
+  devTestScenarios: 'Toistettavat testitilanteet',
+  devTestScenariosSub: 'Lataa valmis siemenlukuasetelma tekoälyn arviointiin:',
+  devAiLog: 'Tekoälyn tapahtumaloki',
+};
+
+const EN_DICT: TranslationDict = {
+  appSubtitle: 'Finnish Hound Hare-Hunting Simulator · 3 × 3 km terrain',
+  tabLaunch: 'Start Hunt',
+  tabKennel: (count) => `Kennel & Diaries (${count})`,
+  selectMapLabel: 'Select hunting area (map)',
+  selectWeatherLabel: 'Select weather conditions',
+  seedLabel: 'Terrain & night-phase seed',
+  rollNewSeed: 'Randomize',
+  dayConditionsTitle: 'Day Conditions',
+  humidity: 'Humidity',
+  snowDepth: 'Snow depth',
+  wind: 'Wind',
+  rain: 'Rain',
+  rainYes: 'Rainy',
+  rainNo: 'Dry',
+  chooseDogFromKennel: 'Choose hound from your kennel',
+  manageKennel: 'Manage kennel →',
+  ageYearsShort: (age) => `${age} yr`,
+  huntsAndDriveShort: (hunts, barkMin) => `${hunts} hunts · ${barkMin} min drive`,
+  resumeHuntBtn: 'Resume current hunt',
+  startHuntBtn: (dogName) => `Start Hunting Day (${dogName})`,
+
+  myKennelCount: (count) => `Your Kennel (${count})`,
+  selectedSuffix: ' · selected',
+  kennelRowStats: (hunts, barkMin, harvests) => `${hunts} hunts · ${barkMin} min drive · ${harvests} bagged`,
+  removeDogTitle: 'Remove hound from kennel',
+  acquireDogTitle: 'Add hound to kennel',
+  addYoungTrainee: 'Young trainee Finnish Hound',
+  otherPresetDogs: 'Other preset hounds:',
+  selectForHunt: 'Select for hunt',
+  huntDiaryCount: (count) => `Hunt Diary (${count})`,
+  kennelTotals: (km, barkMin) => `Total ${km} km · ${barkMin} min drive`,
+  noDiaryEntriesYet:
+    'No recorded hunts yet. Completed hunting days and hound skill progression are saved here automatically.',
+  diaryDriveMinutes: 'Drive time',
+  diaryJumps: 'Jumps',
+  diaryLosses: 'Checks',
+  diaryHarvests: 'Bagged',
+  diaryDistance: 'Distance',
+  kennelModalTitle: 'Kennel & Hunt Diaries',
+  kennelModalSubtitle: 'Review each hound’s verbal skill profile, experience, and past hunting days.',
+  closeBtn: 'Close',
+
+  headerConditions: (mapName, weatherName, tempStr, windDir, windSpeed, daylight) =>
+    `${mapName} · ${weatherName} · ${tempStr} °C · Wind ${windDir.toLowerCase()} ${windSpeed} m/s · Daylight ${daylight}`,
+  pauseLabel: 'Pause',
+  kennelDiaryHeaderBtn: 'Kennel & Diary',
+  kennelDiaryHeaderTitle: 'Open kennel and hunt diaries',
+  soundOn: 'Sound',
+  soundMuted: 'Muted',
+  muteTitle: 'Mute audio',
+  unmuteTitle: 'Enable audio',
+  devModeBtn: 'Dev Mode',
+  endDayBtn: 'End Day',
+
+  zoomInTitle: 'Zoom in',
+  zoomOutTitle: 'Zoom out',
+  centerHunterTitle: 'Center on hunter',
+  centerDogGpsTitle: 'Center on hound GPS',
+  replayBarTitle: 'Post-Hunt Route Analysis:',
+  replayHares: 'Purple = Hare routes',
+  replayDog: 'Red = Hound route',
+  replayHunter: 'Blue = Hunter',
+  showSummaryBtn: 'Show summary',
+  newDayBtn: 'New day',
+  elevUnit: 'm asl',
+  hoverPassPrefix: 'Stand: sight',
+
+  tabRadarControls: 'GPS Collar & Actions',
+  tabDevView: 'Developer View',
+  dogRadarTitle: (name) => `GPS Collar · ${name}`,
+  dogLeashed: 'On leash',
+  dogLoose: 'Loose in field',
+  gpsDistance: 'Distance (GPS)',
+  gpsSpeed: 'Speed (GPS)',
+  barkInfo: 'Barking',
+  silent: 'Silent',
+  barkRateUnit: 'b/min',
+  lastBarkAgo: (sec) => `Last bark ${sec} s ago`,
+  noBarks: 'No barks',
+  dogDistanceTraveled: 'Hound distance',
+  hunterDistance: (km) => `Hunter ${km} km`,
+  barkingDriveMinutes: 'Drive time (with voice)',
+  jumpsCountSub: (n) => `${n} jumps`,
+  dogBarksTotal: 'Total barks',
+  barksUnit: (n) => `${n}`,
+  accumulatedBarkTime: 'Accumulated drive voice',
+
+  barkHistoryTitle: 'Bark History (15 min)',
+  peakLabel: (rate) => `Peak ${rate} b/min`,
+  barkTimelineAria: 'Hound bark rate over the last 15 minutes',
+  barkHoverUnit: (rate) => `${rate} barks/min`,
+  barkLegend: 'Red = drive · Rose = cold trailing',
+
+  fieldActionsTitle: 'Field Actions',
+  hunterMoving: 'Moving',
+  hunterStill: 'Stationary',
+  mapClickActionLabel: 'Map click tool',
+  toolMove: 'Move',
+  toolPass: 'Stand',
+  toolMarker: 'Marker',
+  defaultMarkerLabel: 'Marker',
+  defaultMarkerNote: (x, y) => `Map point ${x}, ${y}`,
+  releaseDogBtn: 'Release hound',
+  recallAgainBtn: 'Recall again',
+  recallDogBtn: 'Recall hound',
+  leashDogBtn: (canLeash) => (canLeash ? 'Leash hound' : 'Leash (within 28 m)'),
+  inspectTracksBtn: 'Inspect tracks',
+  holdStillBtn: 'Hold position',
+  trackSightingTitle: 'Track Inspection',
+  passSpotsTitle: (n) => `Stands (${n})`,
+  passSightApprox: (m) => `sight ~${m} m`,
+  removePassTitle: 'Remove stand',
+  observationsTitle: 'Field Log',
+  noObservationsYet: 'No observations recorded yet.',
+
+  encounterTitle: 'Shot Opportunity · Hare in Range',
+  coverOpen: 'Open',
+  coverHalf: 'Partial cover',
+  coverDense: 'Dense cover',
+  distanceLabel: 'Distance',
+  terrainLabel: 'Terrain',
+  shooterLabel: 'Shooter',
+  shooterSteady: 'Stationary (steady)',
+  shooterMoving: 'Moving',
+  assessmentLabel: 'Assessment',
+  dogInLineWarning: (distM) => `Warning: Hound is near the line of fire (${distM} m from hare).`,
+  shootBtn: 'Shoot (shotgun)',
+  letPassBtn: 'Let pass',
+
+  summaryTitle: 'Hunting Day Summary',
+  summarySubtitle: 'Review the hound’s work and field metrics or inspect all routes on the map.',
+  summaryHuntingTime: 'Hunting time',
+  summaryMapWeatherSeed: 'Map, weather & seed',
+  summaryDogDist: 'Hound distance covered',
+  summaryHunterDist: 'Hunter distance covered',
+  summaryFreeSearch: 'Free search',
+  summaryNightTrail: 'Night trail work',
+  summaryJumps: 'Jumps',
+  summaryDriveTime: 'Active drive time',
+  summaryBarkingDriveTime: 'Drive minutes (with voice)',
+  summaryLosses: 'Checks (solved / total)',
+  summarySightings: 'Hare sightings',
+  summaryShots: 'Shots fired',
+  summaryHarvests: 'Bagged (harvests)',
+  summaryHarvestBreakdown: (total, clean, wounded) => `${total} (${clean} clean, ${wounded} wounded)`,
+  summaryTotalBarks: 'Total hound barks',
+  summaryTotalBarksVal: (n) => `${n} barks`,
+  summaryFatigue: 'Hound fatigue at day end',
+  pcsUnit: (n) => `${n}`,
+  progressionTitle: (dogName) => `Hound Progression & Diary (${dogName})`,
+  progressionTestNotice: 'Developer test scenario results are not recorded to the kennel diary.',
+  progressionTooShortNotice:
+    'Hunt was logged to the diary, though too brief for new skill progression.',
+  progressionNoBreakthrough: 'Hunt logged to the diary. No new skill breakthroughs rolled this time.',
+  inspectRoutesBtn: 'Inspect routes on map',
+  newHuntingDayBtn: 'New Hunting Day',
+
+  devDogAiState: 'Hound internal AI state',
+  devTrueSpeed: 'True speed',
+  devFatigue: 'Fatigue',
+  devPerceivedScents: 'Perceived scents',
+  devRecallActive: 'Recall active',
+  yes: 'Yes',
+  no: 'No',
+  devLossReason: (reason, sec) => `Loss cause: ${reason} (${sec} s)`,
+  devMapLayers: 'Map layers (dev mode)',
+  devShowScent: 'Show scent nodes (strength & age)',
+  devShowHareRanges: 'Show hare home ranges & bedding spots',
+  devSimulatedHares: (n) => `Simulated hares (${n})`,
+  devStressSpeed: (stressPct, kmh) => `Stress ${stressPct}% · ${kmh} km/h`,
+  devSimParams: 'Simulation parameters',
+  devScentDecay: 'Scent decay rate',
+  devDogNose: 'Hound nose sensitivity',
+  devBacktrackFreq: 'Hare backtrack frequency',
+  devGpsInterval: 'GPS collar interval',
+  devTestScenarios: 'Deterministic test scenarios',
+  devTestScenariosSub: 'Load a preset seed & state to evaluate AI behavior:',
+  devAiLog: 'AI event log',
+};
+
+interface I18nContextValue {
+  lang: Language;
+  setLang: (next: Language) => void;
+  t: TranslationDict;
+}
+
+const I18nContext = createContext<I18nContextValue>({
+  lang: 'fi',
+  setLang: () => {},
+  t: FI_DICT,
+});
+
+function loadInitialLanguage(): Language {
+  try {
+    const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
+    if (saved === 'en' || saved === 'fi') return saved;
+  } catch {
+    // Ignore storage errors
+  }
+  return 'fi';
+}
+
+export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [lang, setLangState] = useState<Language>(loadInitialLanguage);
+
+  const setLang = (next: Language) => {
+    setLangState(next);
+    try {
+      window.localStorage.setItem(LANG_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.title =
+      lang === 'en'
+        ? 'Ajossa – Finnish Hound Hare-Hunting Simulator'
+        : 'Ajossa – Suomalainen ajokoirametsästyssimulaattori';
+  }, [lang]);
+
+  const t = lang === 'en' ? EN_DICT : FI_DICT;
+
+  return <I18nContext.Provider value={{ lang, setLang, t }}>{children}</I18nContext.Provider>;
+};
+
+export function useI18n(): I18nContextValue {
+  return useContext(I18nContext);
+}
+
+export const LanguageSwitcher: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
+  const { lang, setLang } = useI18n();
+  return (
+    <div
+      className="flex items-center gap-0.5 rounded-lg border border-[#D4D9D2] bg-[#EFF2ED] p-0.5 text-xs font-semibold shrink-0"
+      role="group"
+      aria-label="Language / Kieli"
+    >
+      <button
+        type="button"
+        onClick={() => setLang('fi')}
+        className={`rounded-md ${compact ? 'px-2 py-1' : 'px-2.5 py-1'} transition-colors whitespace-nowrap ${
+          lang === 'fi' ? 'bg-white text-[#1A201C] shadow-xs' : 'text-[#5A655E] hover:text-[#1A201C]'
+        }`}
+      >
+        FI
+      </button>
+      <button
+        type="button"
+        onClick={() => setLang('en')}
+        className={`rounded-md ${compact ? 'px-2 py-1' : 'px-2.5 py-1'} transition-colors whitespace-nowrap ${
+          lang === 'en' ? 'bg-white text-[#1A201C] shadow-xs' : 'text-[#5A655E] hover:text-[#1A201C]'
+        }`}
+      >
+        EN
+      </button>
+    </div>
+  );
+};
