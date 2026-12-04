@@ -18,6 +18,8 @@ interface TranslationDict {
   rain: string;
   rainYes: string;
   rainNo: string;
+  autoShootLabel: string;
+  autoShootHint: string;
   chooseDogFromKennel: string;
   manageKennel: string;
   ageYearsShort: (age: number) => string;
@@ -132,6 +134,8 @@ interface TranslationDict {
 
   // Encounter Overlay
   encounterTitle: string;
+  encounterTitleMountain: string;
+  encounterTitleEuropean: string;
   coverOpen: string;
   coverHalf: string;
   coverDense: string;
@@ -142,6 +146,10 @@ interface TranslationDict {
   shooterMoving: string;
   assessmentLabel: string;
   dogInLineWarning: (distM: number) => string;
+  shotOddsTitle: string;
+  shotOddsBreakdown: (cleanPct: number, woundPct: number, missPct: number) => string;
+  shotLongRangeWarn: string;
+  autoShootWaiting: string;
   shootBtn: string;
   letPassBtn: string;
 
@@ -162,6 +170,7 @@ interface TranslationDict {
   summaryShots: string;
   summaryHarvests: string;
   summaryHarvestBreakdown: (total: number, clean: number, wounded: number) => string;
+  summarySpeciesBreakdown: (mountain: number, european: number) => string;
   summaryTotalBarks: string;
   summaryTotalBarksVal: (n: number) => string;
   summaryFatigue: string;
@@ -212,6 +221,8 @@ const FI_DICT: TranslationDict = {
   rain: 'Sade',
   rainYes: 'Sadetta',
   rainNo: 'Poutaa',
+  autoShootLabel: 'Automaattiampuminen',
+  autoShootHint: 'Metsästäjä yrittää ampua jäniksen automaattisesti hyvän ja turvallisen hollipaikan tullessa.',
   chooseDogFromKennel: 'Valitse koira omasta tarhasta',
   manageKennel: 'Hallinnoi tarhaa →',
   ageYearsShort: (age) => `${age} v`,
@@ -257,7 +268,7 @@ const FI_DICT: TranslationDict = {
   centerHunterTitle: 'Keskitä metsästäjään',
   centerDogGpsTitle: 'Keskitä koiran GPS-pisteeseen',
   replayBarTitle: 'Reittien jälkianalyysi:',
-  replayHares: 'Violetti = Jäniksen reitit',
+  replayHares: 'Violetti = Metsäjänis · Meripihka = Rusakko',
   replayDog: 'Punainen = Koiran reitti',
   replayHunter: 'Sininen = Metsästäjä',
   showSummaryBtn: 'Näytä yhteenveto',
@@ -314,6 +325,8 @@ const FI_DICT: TranslationDict = {
   noObservationsYet: 'Ei kirjattuja havaintoja vielä.',
 
   encounterTitle: 'Ampumatilanne · Jänis hollilla',
+  encounterTitleMountain: 'Ampumatilanne · Metsäjänis hollilla',
+  encounterTitleEuropean: 'Ampumatilanne · Rusakko hollilla',
   coverOpen: 'Avoin',
   coverHalf: 'Puolipeitteinen',
   coverDense: 'Tiheä suoja',
@@ -324,6 +337,10 @@ const FI_DICT: TranslationDict = {
   shooterMoving: 'Liikkeessä',
   assessmentLabel: 'Arvio',
   dogInLineWarning: (distM) => `Varoitus: Koira on lähellä ampumalinjaa (${distM} m jäniksestä).`,
+  shotOddsTitle: 'Onnistumismahdollisuus',
+  shotOddsBreakdown: (cleanPct, woundPct, missPct) => `Kaato ${cleanPct} % · Haavakko ${woundPct} % · Ohi ${missPct} %`,
+  shotLongRangeWarn: 'Pitkä ampumamatka — odota lähemmäs jos jänis tulee kohti.',
+  autoShootWaiting: 'Automaattiampuminen päällä — odottaa hyvää hollipaikkaa.',
   shootBtn: 'Ammu (haulikko)',
   letPassBtn: 'Anna mennä',
 
@@ -343,6 +360,7 @@ const FI_DICT: TranslationDict = {
   summaryShots: 'Ammutut laukaukset',
   summaryHarvests: 'Saalis (kaadot)',
   summaryHarvestBreakdown: (total, clean, wounded) => `${total} kpl (${clean} puhdasta, ${wounded} haavakkoa)`,
+  summarySpeciesBreakdown: (mountain, european) => `${mountain} metsäjänistä, ${european} rusakkoa`,
   summaryTotalBarks: 'Koiran haukkujen määrä',
   summaryTotalBarksVal: (n) => `${n} haukkua`,
   summaryFatigue: 'Koiran rasitus päivän lopussa',
@@ -393,6 +411,8 @@ const EN_DICT: TranslationDict = {
   rain: 'Rain',
   rainYes: 'Rainy',
   rainNo: 'Dry',
+  autoShootLabel: 'Auto-shoot',
+  autoShootHint: 'Hunter automatically shoots when a good, hound-safe opportunity opens.',
   chooseDogFromKennel: 'Choose hound from your kennel',
   manageKennel: 'Manage kennel →',
   ageYearsShort: (age) => `${age} yr`,
@@ -438,7 +458,7 @@ const EN_DICT: TranslationDict = {
   centerHunterTitle: 'Center on hunter',
   centerDogGpsTitle: 'Center on hound GPS',
   replayBarTitle: 'Post-Hunt Route Analysis:',
-  replayHares: 'Purple = Hare routes',
+  replayHares: 'Purple = Mountain hare · Amber = European hare',
   replayDog: 'Red = Hound route',
   replayHunter: 'Blue = Hunter',
   showSummaryBtn: 'Show summary',
@@ -495,6 +515,8 @@ const EN_DICT: TranslationDict = {
   noObservationsYet: 'No observations recorded yet.',
 
   encounterTitle: 'Shot Opportunity · Hare in Range',
+  encounterTitleMountain: 'Shot Opportunity · Mountain Hare in Range',
+  encounterTitleEuropean: 'Shot Opportunity · European Hare in Range',
   coverOpen: 'Open',
   coverHalf: 'Partial cover',
   coverDense: 'Dense cover',
@@ -505,6 +527,10 @@ const EN_DICT: TranslationDict = {
   shooterMoving: 'Moving',
   assessmentLabel: 'Assessment',
   dogInLineWarning: (distM) => `Warning: Hound is near the line of fire (${distM} m from hare).`,
+  shotOddsTitle: 'Shot success probability',
+  shotOddsBreakdown: (cleanPct, woundPct, missPct) => `Clean kill ${cleanPct}% · Wound ${woundPct}% · Miss ${missPct}%`,
+  shotLongRangeWarn: 'Long range — wait for a closer shot if the hare is approaching.',
+  autoShootWaiting: 'Auto-shoot active — waiting for a clean shot.',
   shootBtn: 'Shoot (shotgun)',
   letPassBtn: 'Let pass',
 
@@ -524,6 +550,7 @@ const EN_DICT: TranslationDict = {
   summaryShots: 'Shots fired',
   summaryHarvests: 'Bagged (harvests)',
   summaryHarvestBreakdown: (total, clean, wounded) => `${total} (${clean} clean, ${wounded} wounded)`,
+  summarySpeciesBreakdown: (mountain, european) => `${mountain} mountain, ${european} European`,
   summaryTotalBarks: 'Total hound barks',
   summaryTotalBarksVal: (n) => `${n} barks`,
   summaryFatigue: 'Hound fatigue at day end',

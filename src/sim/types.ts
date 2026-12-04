@@ -74,10 +74,11 @@ export interface ScentNode {
   isBacktrack?: boolean;      // Paluuperä-merkintä kehittäjätilaan
   vx: number;                 // Kuljetun liikkeen suunta x
   vy: number;                 // Kuljetun liikkeen suunta y
+  species?: HareSpecies;
 }
 
 /**
- * Yksittäinen jänisyksilö (Metsäjänis).
+ * Yksittäinen jänisyksilö (metsäjänis tai rusakko).
  */
 export type HareBehaviorState =
   | 'YOLIKE'          // Yöllinen ruokailu ja liikehdintä
@@ -276,6 +277,7 @@ export interface TrackInspectionResult {
   summaryFi: string;
   freshnessLabelFi: string;
   directionHintFi: string;
+  speciesHintFi?: string;
 }
 
 export interface EventLogEntry {
@@ -295,6 +297,7 @@ export interface SimulationParams {
   hareBacktrackFreqMult: number;   // 0.0 .. 2.5 (oletus 1.0)
   gpsIntervalSec: number;          // 3 .. 30 s (oletus 8 s)
   autoSlowdownOnDrive: boolean;    // Hidastaa 1x kun koiran haukku lähestyy pelaajaa
+  autoShoot?: boolean;             // Metsästäjä ampuu automaattisesti hyvän hollipaikan tullessa
   hareCount: number;               // 2 .. 6
 }
 
@@ -303,6 +306,7 @@ export type ShotOutcomeKind = 'KAATO' | 'HAAVAKKO' | 'OHI';
 export interface HuntingEncounter {
   id: string;
   hareId: string;
+  species?: HareSpecies;
   startedAtSec: number;
   distanceM: number;
   hareSpeedMs: number;
@@ -312,6 +316,9 @@ export interface HuntingEncounter {
   dogBehindLineDanger: boolean;
   dogDistToHareM: number;
   shotQualityLabelFi: string;
+  minDistanceM?: number;
+  cleanChance?: number;
+  woundChance?: number;
 }
 
 export interface ShotRecord {
@@ -345,6 +352,8 @@ export interface DaySummary {
   cleanKillsCount: number;
   woundedCount: number;
   harvestedCount: number;
+  mountainHaresHarvested?: number;
+  europeanHaresHarvested?: number;
   dogFinalFatigue: number;
   totalBarks: number;
 }

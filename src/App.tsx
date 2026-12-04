@@ -60,6 +60,15 @@ type MapToolMode = 'LIIKU' | 'PASSI' | 'MERKINTA';
 const SPEED_OPTIONS: TimeSpeedOption[] = [0, 1, 2, 5, 10, 20];
 const FIXED_SIM_DT = 0.5; // sekuntia simulaatioaikaa per fysiikka-askel
 const SESSION_STORAGE_KEY = 'ajossa_active_session_v1';
+const AUTOSHOOT_PREF_KEY = 'ajossa_autoshoot_v1';
+
+function loadInitialAutoShoot(): boolean {
+  try {
+    return window.localStorage.getItem(AUTOSHOOT_PREF_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 interface SavedSession {
   version: 1;
@@ -91,7 +100,10 @@ export default function App() {
   const [selectedMapId, setSelectedMapId] = useState<MapPresetId>('salokangas');
   const [selectedWeather, setSelectedWeather] = useState<WeatherPreset>(WEATHER_PRESETS[0]);
   const [kennel, setKennel] = useState<KennelState>(() => loadKennel());
-  const [params, setParams] = useState<SimulationParams>(DEFAULT_SIM_PARAMS);
+  const [params, setParams] = useState<SimulationParams>(() => ({
+    ...DEFAULT_SIM_PARAMS,
+    autoShoot: loadInitialAutoShoot(),
+  }));
   const [dayImprovementsFi, setDayImprovementsFi] = useState<string[]>([]);
   const [dayTooShortForProgression, setDayTooShortForProgression] = useState(false);
   const [isTestScenario, setIsTestScenario] = useState(false);
@@ -339,7 +351,12 @@ export default function App() {
           setSeed(eng.seed);
           setSelectedMapId(eng.map.presetId);
           setSelectedWeather(eng.weather);
-          setParams(eng.params);
+          const restoredParams = {
+            ...eng.params,
+            autoShoot: eng.params.autoShoot ?? loadInitialAutoShoot(),
+          };
+          eng.params = restoredParams;
+          setParams(restoredParams);
           setSpeed(parsed.speed ?? 1);
           setDevMode(Boolean(parsed.devMode));
           setRightTab(parsed.rightTab ?? 'TUTKA');
@@ -431,6 +448,11 @@ export default function App() {
 
           while (simAccumulator >= FIXED_SIM_DT && steps < maxStepsPerFrame) {
             engine.step(FIXED_SIM_DT);
+            const autoShot = engine.consumeLastAutoShot();
+            if (autoShot) {
+              setLastShotBanner(autoShot);
+              saveSession();
+            }
             simAccumulator -= FIXED_SIM_DT;
             steps++;
           }
@@ -651,6 +673,11 @@ export default function App() {
 
   const handleUpdateParams = (next: SimulationParams) => {
     setParams(next);
+    try {
+      window.localStorage.setItem(AUTOSHOOT_PREF_KEY, next.autoShoot ? '1' : '0');
+    } catch {
+      // Ignore storage errors
+    }
     if (engineRef.current) {
       engineRef.current.params = { ...next };
       saveSession();
@@ -921,6 +948,7 @@ export default function App() {
             <EncounterOverlay
               encounter={engine.activeEncounter}
               currentTimeSec={engine.timeSec}
+              autoShootEnabled={Boolean(params.autoShoot)}
               onShoot={() => {
                 soundRef.current?.init();
                 const rec = engine.fireShot();
@@ -1248,6 +1276,17 @@ export default function App() {
                     </button>
                   </div>
 
+                  {/* Automaattiampumisen asetus */}
+                  <label className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-[#E1E5DF] bg-[#FAFBF9] px-2.5 py-2 text-xs">
+                    <span className="font-medium text-[#1A201C]">{t.autoShootLabel}</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(params.autoShoot)}
+                      onChange={(e) => handleUpdateParams({ ...params, autoShoot: e.target.checked })}
+                      className="h-4 w-4 accent-[#2F5233]"
+                    />
+                  </label>
+
                   {/* Viimeisin jälkitutkimus */}
                   {lastInspection && (() => {
                     const inspLoc = getTrackInspectionLoc(lastInspection, lang);
@@ -1258,9 +1297,14 @@ export default function App() {
                         </div>
                         <p className="mt-0.5 text-[#434D46]">{inspLoc.summary}</p>
                         {lastInspection.found && (
-                          <p className="mt-0.5 font-medium text-[#0F766E]">
-                            {inspLoc.freshnessLabel} · {inspLoc.directionHint}
-                          </p>
+                          <>
+                            <p className="mt-0.5 font-medium text-[#0F766E]">
+                              {inspLoc.freshnessLabel} · {inspLoc.directionHint}
+                            </p>
+                            {inspLoc.speciesHint && (
+                              <p className="mt-0.5 text-[#434D46]">{inspLoc.speciesHint}</p>
+                            )}
+                          </>
                         )}
                       </div>
                     );
@@ -1370,6 +1414,8 @@ export default function App() {
           onWeatherChange={setSelectedWeather}
           kennel={kennel}
           onUpdateKennel={updateKennel}
+          autoShoot={Boolean(params.autoShoot)}
+          onAutoShootChange={(val) => handleUpdateParams({ ...params, autoShoot: val })}
           onStart={handleStartGame}
           onResume={hasActiveHunt ? () => setShowStartModal(false) : undefined}
         />

@@ -4,6 +4,7 @@ import {
   DogTraits,
   EventLogEntry,
   HareBehaviorState,
+  HareSpecies,
   HuntingEncounter,
   MapPresetId,
   PassAssessment,
@@ -26,7 +27,7 @@ export const MAP_EN: Record<MapPresetId, { name: string; subtitle: string; descr
     name: 'Peltokylä',
     subtitle: 'Open fields & farm tracks',
     description:
-      'Cultivated fields, straight farm tracks, and main ditches nestled among woodland islands. Rich rural terrain for field edges and future European hare hunts.',
+      'Cultivated fields, straight farm tracks, and main ditches nestled among woodland islands. Rich rural terrain for both European hare and mountain hare hunts.',
   },
 };
 
@@ -215,6 +216,12 @@ const HARE_NAME_EN: Record<string, string> = {
   'Kalliorinteen nuori jänis': 'Kalliorinne Young Hare',
   'Sammalkorven jänis': 'Sammalkorpi Hare',
   'Alapellon kulkija': 'Alapelto Roamer',
+  'Alapellon rusakko': 'Alapelto European Hare',
+  'Rantapellon uros': 'Rantapelto Buck',
+  'Peltotien rusakko': 'Peltotie European Hare',
+  'Kyläaukean naaras': 'Kyläaukea Doe',
+  'Ojanvarren kulkija': 'Ditchside Roamer',
+  'Kesantopellon rusakko': 'Fallow-Field European Hare',
 };
 
 const DIR_TO_EN: Record<string, string> = {
@@ -280,6 +287,11 @@ const FRESHNESS_EN: Record<string, string> = {
   Yöjälki: 'Overnight trail',
   'Vanha yöjälki': 'Old overnight trail',
   'Kulunut vanha jälki': 'Faint old track',
+};
+
+const SPECIES_HINT_EN: Record<string, string> = {
+  'Kapeampi, terävämpi käpäläjälki (rusakko)': 'Narrower, sharper paw print (European hare)',
+  'Leveä lumikenkäjälki (metsäjänis)': 'Wide snowshoe-like print (mountain hare)',
 };
 
 const SHOT_QUALITY_EN: Record<string, string> = {
@@ -369,6 +381,13 @@ export function getHareNameLoc(nameFi: string, lang: Language): string {
   return HARE_NAME_EN[nameFi] ?? nameFi;
 }
 
+export function getHareSpeciesLoc(species: HareSpecies | undefined, lang: Language): string {
+  if (species === 'RUSAKKO') {
+    return lang === 'en' ? 'European hare' : 'Rusakko';
+  }
+  return lang === 'en' ? 'Mountain hare' : 'Metsäjänis';
+}
+
 export function formatDurationLoc(seconds: number, lang: Language): string {
   if (lang === 'fi') return formatDuration(seconds);
   const s = Math.max(0, Math.floor(seconds));
@@ -433,6 +452,7 @@ export function getTrackInspectionLoc(res: TrackInspectionResult, lang: Language
       summary: res.summaryFi,
       freshnessLabel: res.freshnessLabelFi,
       directionHint: res.directionHintFi,
+      speciesHint: res.speciesHintFi,
     };
   }
   let summary = res.summaryFi;
@@ -458,7 +478,9 @@ export function getTrackInspectionLoc(res: TrackInspectionResult, lang: Language
     }
   }
 
-  return { summary, freshnessLabel, directionHint };
+  const speciesHint = res.speciesHintFi ? SPECIES_HINT_EN[res.speciesHintFi] ?? res.speciesHintFi : undefined;
+
+  return { summary, freshnessLabel, directionHint, speciesHint };
 }
 
 export function getShotQualityLoc(labelFi: string, lang: Language): string {
@@ -485,7 +507,8 @@ export function getMarkerLabelLoc(label: string, lang: Language): string {
     Kaato: 'Clean kill',
     Haavakko: 'Wounded',
     Ohilaukaus: 'Miss',
-    Jänishavainto: 'Hare sighting',
+    Rusakkohavainto: 'European hare sighting',
+    Jänishavainto: 'Mountain hare sighting',
     Merkintä: 'Marker',
     ...FRESHNESS_EN,
   };
@@ -518,6 +541,11 @@ export function getWeatherNameFromFi(nameFi: string, lang: Language): string {
 export function translateSimText(textFi: string, lang: Language): string {
   if (lang === 'fi' || !textFi) return textFi;
 
+  if (textFi.startsWith('Automaattilaukaus: ')) {
+    const inner = textFi.slice('Automaattilaukaus: '.length);
+    return `Auto-shot: ${translateSimText(inner, lang)}`;
+  }
+
   // 1. Exact static strings
   const exactMap: Record<string, string> = {
     'Testitilanne: Koira laskettu irti yöjäljen tuntumaan.': 'Scenario: Hound released near an overnight trail.',
@@ -547,17 +575,27 @@ export function translateSimText(textFi: string, lang: Language): string {
   }
 
   // 3. Sighting & shot messages
-  m = /^Näköhavainto! Jänis ylitti maastokohdan (\d+) metrin päässä\.$/.exec(textFi);
-  if (m) return `Visual sighting! Hare crossed an opening ${m[1]} m away.`;
-
-  m = /^Ampumatilanne! Jänis hollilla \((\d+) m, ([^)]+)\)\.$/.exec(textFi);
+  m = /^Näköhavainto! (Metsäjänis|Rusakko|Jänis) ylitti maastokohdan (\d+) metrin päässä\.$/.exec(textFi);
   if (m) {
-    const tEn = TERRAIN_LOWER_TO_EN[m[2]] ?? m[2];
-    return `Shot opportunity! Hare in range (${m[1]} m, ${tEn}).`;
+    const spEn =
+      m[1] === 'Rusakko' ? 'European hare' : m[1] === 'Metsäjänis' ? 'Mountain hare' : 'Hare';
+    return `Visual sighting! ${spEn} crossed an opening ${m[2]} m away.`;
   }
 
-  m = /^Puhdas kaato \((\d+) m\)! Jänis jäi paikalleen\.$/.exec(textFi);
-  if (m) return `Clean kill (${m[1]} m)! The hare dropped on the spot.`;
+  m = /^Ampumatilanne! (Metsäjänis|Rusakko|Jänis) hollilla \((\d+) m, ([^)]+)\)\.$/.exec(textFi);
+  if (m) {
+    const spEn =
+      m[1] === 'Rusakko' ? 'European hare' : m[1] === 'Metsäjänis' ? 'Mountain hare' : 'Hare';
+    const tEn = TERRAIN_LOWER_TO_EN[m[3]] ?? m[3];
+    return `Shot opportunity! ${spEn} in range (${m[2]} m, ${tEn}).`;
+  }
+
+  m = /^Puhdas kaato \((?:(metsäjänis|rusakko), )?(\d+) m\)! (?:Jänis|Saalis) jäi paikalleen\.$/.exec(textFi);
+  if (m) {
+    if (m[1] === 'rusakko') return `Clean kill (European hare, ${m[2]} m)! Dropped on the spot.`;
+    if (m[1] === 'metsäjänis') return `Clean kill (mountain hare, ${m[2]} m)! Dropped on the spot.`;
+    return `Clean kill (${m[2]} m)! The hare dropped on the spot.`;
+  }
 
   m = /^Haavakko \((\d+) m\)! Jänis sai osuman ja pakeni tiheikköön\.$/.exec(textFi);
   if (m) return `Wounded hare (${m[1]} m)! The hare was hit and bolted into thick cover.`;
@@ -602,7 +640,7 @@ export function translateSimText(textFi: string, lang: Language): string {
   }
 
   // 5. Track inspection log
-  m = /^(Löytyi \d+ jälkipainallusta \([^)]+\)\.) ([^.]+)\. ([^.]+)\.$/.exec(textFi);
+  m = /^(Löytyi \d+ jälkipainallusta \([^)]+\)\.) ([^.]+)\. ([^.]+)\.(?: ([^.]+)\.)?$/.exec(textFi);
   if (m) {
     const subM = /^Löytyi (\d+) jälkipainallusta \(([^)]+)\)\.$/.exec(m[1]);
     const sumEn = subM ? `Found ${subM[1]} track impressions (${TERRAIN_LOWER_TO_EN[subM[2]] ?? subM[2]}).` : m[1];
@@ -613,7 +651,8 @@ export function translateSimText(textFi: string, lang: Language): string {
       : m[3] === 'Risteäviä jälkiä, suunta epävarma'
       ? 'Crossing tracks, direction uncertain'
       : m[3];
-    return `${sumEn} ${freshEn}. ${dirEn}.`;
+    const spEn = m[4] ? ` ${SPECIES_HINT_EN[m[4]] ?? m[4]}.` : '';
+    return `${sumEn} ${freshEn}. ${dirEn}.${spEn}`;
   }
 
   // 6. Dog AI events

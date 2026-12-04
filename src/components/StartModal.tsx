@@ -25,6 +25,8 @@ interface StartModalProps {
   onWeatherChange: (weather: WeatherPreset) => void;
   kennel: KennelState;
   onUpdateKennel: (next: KennelState) => void;
+  autoShoot: boolean;
+  onAutoShootChange: (val: boolean) => void;
   onStart: () => void;
   onResume?: () => void;
 }
@@ -38,6 +40,8 @@ export const StartModal: React.FC<StartModalProps> = ({
   onWeatherChange,
   kennel,
   onUpdateKennel,
+  autoShoot,
+  onAutoShootChange,
   onStart,
   onResume,
 }) => {
@@ -198,6 +202,19 @@ export const StartModal: React.FC<StartModalProps> = ({
                     <span>{t.rain}: {selectedWeather.rainIntensity > 0 ? t.rainYes : t.rainNo}</span>
                   </div>
                 </div>
+
+                <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-[#E1E5DF] bg-white p-3.5 text-xs transition-colors hover:border-[#BFC7BD]">
+                  <input
+                    type="checkbox"
+                    checked={autoShoot}
+                    onChange={(e) => onAutoShootChange(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-[#2F5233]"
+                  />
+                  <div>
+                    <div className="font-semibold text-[#1A201C]">{t.autoShootLabel}</div>
+                    <p className="mt-0.5 leading-snug text-[#5A655E]">{t.autoShootHint}</p>
+                  </div>
+                </label>
               </div>
 
               {/* Oikea sarake: Koiran valinta tarhasta (sanalliset taidot) */}

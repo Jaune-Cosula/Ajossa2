@@ -4,6 +4,7 @@ import {
   getDogModeNameLoc,
   getHareBehaviorLoc,
   getHareNameLoc,
+  getHareSpeciesLoc,
   getLossReasonLoc,
   getScenarioLoc,
   LOG_CATEGORY_EN,
@@ -105,6 +106,15 @@ export const DeveloperPanel: React.FC<DeveloperPanelProps> = ({
             <div key={h.profile.id} className="flex items-center justify-between border-b border-[#F1F3F0] pb-1 last:border-0 last:pb-0 text-[11px]">
               <div>
                 <span className="font-medium text-[#1A201C]">{getHareNameLoc(h.profile.nameFi, lang)}</span>
+                <span
+                  className={`ml-1.5 rounded px-1 py-0.5 text-[10px] font-medium ${
+                    h.profile.species === 'RUSAKKO'
+                      ? 'bg-[#FEF3C7] text-[#92400E]'
+                      : 'bg-[#EDE9FE] text-[#5B21B6]'
+                  }`}
+                >
+                  {getHareSpeciesLoc(h.profile.species, lang)}
+                </span>
                 <span className="ml-1.5 text-[#66726A]">· {getHareBehaviorLoc(h.behavior, lang)}</span>
               </div>
               <span className="font-mono text-[#4C5850]">

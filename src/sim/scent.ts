@@ -1,5 +1,5 @@
 import { WORLD_SIZE_M } from './terrain';
-import { ScentNode, TerrainType, TrackInspectionResult, Vec2, WeatherPreset } from './types';
+import { HareSpecies, ScentNode, TerrainType, TrackInspectionResult, Vec2, WeatherPreset } from './types';
 import { computeWeatherScentDecayMultiplier, TERRAIN_TABLE } from './weather';
 
 export const SCENT_BUCKET_SIZE_M = 25;
@@ -56,7 +56,8 @@ export class ScentGrid {
     vx: number,
     vy: number,
     isBacktrack = false,
-    strengthMult = 1.0
+    strengthMult = 1.0,
+    species: HareSpecies = 'METSAJANIS'
   ): ScentNode {
     const props = TERRAIN_TABLE[terrain];
     // Pakenevan jäniksen jäljessä on enemmän stressihajua ja tuoretta lämpöä, tiellä jälki tarttuu huonosti
@@ -74,6 +75,7 @@ export class ScentGrid {
       isBacktrack,
       vx,
       vy,
+      species,
     };
 
     const idx = this.bucketIndex(x, y);
@@ -302,6 +304,15 @@ export class ScentGrid {
     const directionHintFi = count >= 3 ? `Kulku suuntaan ${dirs[dirIdx]}` : 'Risteäviä jälkiä, suunta epävarma';
 
     const terrainName = TERRAIN_TABLE[freshestNode.terrain].nameFi.toLowerCase();
+    const clearPrintSurface =
+      weather.snowDepthCm >= 2 || TERRAIN_TABLE[freshestNode.terrain].trackVisibility >= 0.78;
+    let speciesHintFi: string | undefined;
+    if (clearPrintSurface && freshestNode.species) {
+      speciesHintFi =
+        freshestNode.species === 'RUSAKKO'
+          ? 'Kapeampi, terävämpi käpäläjälki (rusakko)'
+          : 'Leveä lumikenkäjälki (metsäjänis)';
+    }
     return {
       id: `inspect-${Math.round(currentTimeSec)}`,
       pos: { x: freshestNode.x, y: freshestNode.y },
@@ -310,6 +321,7 @@ export class ScentGrid {
       summaryFi: `Löytyi ${count} jälkipainallusta (${terrainName}).`,
       freshnessLabelFi,
       directionHintFi,
+      speciesHintFi,
     };
   }
 

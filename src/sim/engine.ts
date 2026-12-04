@@ -37,6 +37,7 @@ export const DEFAULT_SIM_PARAMS: SimulationParams = {
   hareBacktrackFreqMult: 1.0,
   gpsIntervalSec: 8,
   autoSlowdownOnDrive: true,
+  autoShoot: false,
   hareCount: 4,
 };
 
@@ -91,6 +92,7 @@ export class SimulationEngine {
 
   private audioCallbacks: AudioCallbacks;
   private autoSlowdownRequested = false;
+  private lastAutoShotRecord: ShotRecord | null = null;
 
   constructor(
     seed = 194501,
@@ -595,20 +597,57 @@ export class SimulationEngine {
       hare.lastSightedSec = this.timeSec;
       hare.sightingsCount++;
       this.stats.hareSightingsCount++;
+      const speciesNameFi = hare.profile.species === 'RUSAKKO' ? 'Rusakko' : 'Metsäjänis';
       this.addLog(
         'HAVAINTO',
-        `Näköhavainto! Jänis ylitti maastokohdan ${Math.round(d)} metrin päässä.`,
+        `Näköhavainto! ${speciesNameFi} ylitti maastokohdan ${Math.round(d)} metrin päässä.`,
         false
       );
       this.markers.push({
         id: `sight-${Math.round(this.timeSec)}`,
-        label: 'Jänishavainto',
+        label: hare.profile.species === 'RUSAKKO' ? 'Rusakkohavainto' : 'Jänishavainto',
         kind: 'MERKINTA',
         pos: { ...hare.pos },
         createdAtSec: this.timeSec,
         note: `Nähty ${Math.round(d)} m etäisyydeltä`,
       });
     }
+  }
+
+  private computeShotOdds(params: {
+    distanceM: number;
+    coverFactor: number;
+    hunterSteady: boolean;
+    hareSpeedMs: number;
+    isWounded: boolean;
+  }): { clean: number; wound: number; miss: number } {
+    const { distanceM: dist, coverFactor: cover, hunterSteady: steady, hareSpeedMs: speed, isWounded } = params;
+
+    let clean: number;
+    let wound: number;
+    if (dist <= 22) {
+      clean = 0.80;
+      wound = 0.13;
+    } else if (dist <= 32) {
+      clean = 0.80 - (dist - 22) * 0.018; // 0.80 -> 0.62
+      wound = 0.13 + (dist - 22) * 0.009; // 0.13 -> 0.22
+    } else if (dist <= 40) {
+      clean = 0.62 - (dist - 32) * 0.035; // 0.62 -> 0.34
+      wound = 0.22 + (dist - 32) * 0.0075; // 0.22 -> 0.28
+    } else {
+      clean = Math.max(0.06, 0.34 - (dist - 40) * 0.019); // 0.34 -> 0.06
+      wound = Math.max(0.14, 0.28 - (dist - 40) * 0.007);
+    }
+
+    if (!steady) clean *= 0.72;
+    if (cover > 0.55) clean *= Math.max(0.55, 1 - (cover - 0.5) * 0.85);
+    if (speed > 5.5) clean *= 0.85;
+    if (isWounded) clean = Math.min(0.95, clean + 0.22);
+
+    clean = Math.max(0.06, Math.min(0.94, clean));
+    wound = Math.max(0.06, Math.min(0.95 - clean, wound));
+    const miss = Math.max(0, 1 - clean - wound);
+    return { clean, wound, miss };
   }
 
   private computeEncounterMetrics(hare: HareState): {
@@ -621,13 +660,15 @@ export class SimulationEngine {
     dogBehindLineDanger: boolean;
     dogDistToHareM: number;
     shotQualityLabelFi: string;
+    cleanChance: number;
+    woundChance: number;
   } {
     const distanceM = Math.hypot(hare.pos.x - this.hunter.pos.x, hare.pos.y - this.hunter.pos.y);
     const hareTerrain = this.map.getPropertiesAt(hare.pos.x, hare.pos.y);
     const hunterTerrain = this.map.getPropertiesAt(this.hunter.pos.x, this.hunter.pos.y);
     const visFactor = Math.min(hareTerrain.visibilityMult, (hareTerrain.visibilityMult + hunterTerrain.visibilityMult) * 0.6);
-    const movingBonus = hare.speedMs > 1.0 ? 1.25 : 0.65;
-    const effectiveSightRange = 72 * visFactor * movingBonus;
+    const movingBonus = hare.speedMs > 1.0 ? 1.25 : 0.72;
+    const effectiveSightRange = 86 * visFactor * movingBonus;
 
     const hunterSteady = !this.hunter.targetPos || this.hunter.speedMs < 0.2;
     const coverFactor = hareTerrain.coverValue;
@@ -645,6 +686,14 @@ export class SimulationEngine {
         dogBehindLineDanger = true;
       }
     }
+
+    const odds = this.computeShotOdds({
+      distanceM,
+      coverFactor,
+      hunterSteady,
+      hareSpeedMs: hare.speedMs,
+      isWounded: hare.isWounded,
+    });
 
     let shotQualityLabelFi = 'Äärirajoilla (> 40 m)';
     if (dogBehindLineDanger) {
@@ -667,6 +716,8 @@ export class SimulationEngine {
       dogBehindLineDanger,
       dogDistToHareM,
       shotQualityLabelFi,
+      cleanChance: odds.clean,
+      woundChance: odds.wound,
     };
   }
 
@@ -678,15 +729,20 @@ export class SimulationEngine {
         return;
       }
       const m = this.computeEncounterMetrics(hare);
-      if (m.distanceM > 46 || this.timeSec - this.activeEncounter.startedAtSec > 6.5) {
+      const elapsed = this.timeSec - this.activeEncounter.startedAtSec;
+      if (m.distanceM > 56 || elapsed > 8.0) {
         hare.lastEncounterSec = this.timeSec;
         this.addLog('HAVAINTO', 'Tilanne meni ohi — jänis katosi näkyvistä.', false);
         this.activeEncounter = null;
         return;
       }
+      const prevMinDist = this.activeEncounter.minDistanceM ?? this.activeEncounter.distanceM;
+      const minDistanceM = Math.min(prevMinDist, m.distanceM);
+
       this.activeEncounter = {
         ...this.activeEncounter,
         distanceM: m.distanceM,
+        minDistanceM,
         hareSpeedMs: m.hareSpeedMs,
         terrainNameFi: m.terrainNameFi,
         coverFactor: m.coverFactor,
@@ -694,7 +750,24 @@ export class SimulationEngine {
         dogBehindLineDanger: m.dogBehindLineDanger,
         dogDistToHareM: m.dogDistToHareM,
         shotQualityLabelFi: m.shotQualityLabelFi,
+        cleanChance: m.cleanChance,
+        woundChance: m.woundChance,
       };
+
+      // Automaattiampuminen: odottaa hyvää ja turvallista hollipaikkaa, ei roiski ylipitkille matkoille eikä koiran suuntaan
+      if (this.params.autoShoot && !m.dogBehindLineDanger) {
+        const clean = m.cleanChance;
+        const movingAway = m.distanceM > minDistanceM + 1.1;
+        const primeShot = clean >= 0.70 && m.distanceM <= 25;
+        const goodWindowShot = clean >= 0.50 && m.distanceM <= 31 && (movingAway || elapsed >= 2.2);
+        const closingChanceShot = elapsed >= 5.5 && clean >= 0.36 && m.distanceM <= 35;
+        if (primeShot || goodWindowShot || closingChanceShot) {
+          const rec = this.fireShot(true);
+          if (rec) {
+            this.lastAutoShotRecord = rec;
+          }
+        }
+      }
       return;
     }
 
@@ -704,12 +777,15 @@ export class SimulationEngine {
       if (this.timeSec - h.lastEncounterSec <= 20) continue;
 
       const m = this.computeEncounterMetrics(h);
-      if (m.distanceM <= Math.min(42, m.effectiveSightRange)) {
+      if (m.distanceM <= Math.min(52, m.effectiveSightRange)) {
+        const speciesNameFi = h.profile.species === 'RUSAKKO' ? 'Rusakko' : 'Metsäjänis';
         this.activeEncounter = {
           id: `enc-${Math.round(this.timeSec * 10)}-${h.profile.id}`,
           hareId: h.profile.id,
+          species: h.profile.species ?? 'METSAJANIS',
           startedAtSec: this.timeSec,
           distanceM: m.distanceM,
+          minDistanceM: m.distanceM,
           hareSpeedMs: m.hareSpeedMs,
           terrainNameFi: m.terrainNameFi,
           coverFactor: m.coverFactor,
@@ -717,11 +793,13 @@ export class SimulationEngine {
           dogBehindLineDanger: m.dogBehindLineDanger,
           dogDistToHareM: m.dogDistToHareM,
           shotQualityLabelFi: m.shotQualityLabelFi,
+          cleanChance: m.cleanChance,
+          woundChance: m.woundChance,
         };
         this.autoSlowdownRequested = true;
         this.addLog(
           'HAVAINTO',
-          `Ampumatilanne! Jänis hollilla (${Math.round(m.distanceM)} m, ${m.terrainNameFi.toLowerCase()}).`,
+          `Ampumatilanne! ${speciesNameFi} hollilla (${Math.round(m.distanceM)} m, ${m.terrainNameFi.toLowerCase()}).`,
           false
         );
         break;
@@ -768,7 +846,7 @@ export class SimulationEngine {
     }
   }
 
-  fireShot(): ShotRecord | null {
+  fireShot(isAuto = false): ShotRecord | null {
     if (!this.activeEncounter || this.isDayEnded) return null;
     const hare = this.hares.find((h) => h.profile.id === this.activeEncounter?.hareId);
     if (!hare || hare.isHarvested) {
@@ -778,30 +856,13 @@ export class SimulationEngine {
 
     const enc = this.activeEncounter;
     const dist = enc.distanceM;
-    const cover = enc.coverFactor;
-    const steady = enc.hunterSteady;
-    const speed = enc.hareSpeedMs;
-
-    let clean = 0.14;
-    let wound = 0.24;
-    if (dist <= 22) {
-      clean = 0.80;
-      wound = 0.14;
-    } else if (dist <= 32) {
-      clean = 0.62;
-      wound = 0.22;
-    } else if (dist <= 40) {
-      clean = 0.34;
-      wound = 0.28;
-    }
-
-    if (!steady) clean *= 0.72;
-    if (cover > 0.55) clean *= Math.max(0.55, 1 - (cover - 0.5) * 0.85);
-    if (speed > 5.5) clean *= 0.85;
-    if (hare.isWounded) clean = Math.min(0.95, clean + 0.22);
-
-    clean = Math.max(0.06, Math.min(0.94, clean));
-    wound = Math.max(0.06, Math.min(0.95 - clean, wound));
+    const { clean, wound } = this.computeShotOdds({
+      distanceM: dist,
+      coverFactor: enc.coverFactor,
+      hunterSteady: enc.hunterSteady,
+      hareSpeedMs: enc.hareSpeedMs,
+      isWounded: hare.isWounded,
+    });
 
     const roll = this.rng.next();
     let outcome: ShotOutcomeKind;
@@ -816,6 +877,7 @@ export class SimulationEngine {
     this.stats.shotsFired++;
     this.audioCallbacks.onShot?.(outcome);
 
+    const speciesLowerFi = hare.profile.species === 'RUSAKKO' ? 'rusakko' : 'metsäjänis';
     let messageFi = '';
     if (outcome === 'KAATO') {
       if (!hare.isWounded) {
@@ -828,7 +890,7 @@ export class SimulationEngine {
       if (this.dog.mode === 'KYTKETTYNA' || Math.hypot(this.dog.pos.x - hare.pos.x, this.dog.pos.y - hare.pos.y) <= 16) {
         hare.dogVerifiedHarvest = true;
       }
-      messageFi = `Puhdas kaato (${Math.round(dist)} m)! Jänis jäi paikalleen.`;
+      messageFi = `Puhdas kaato (${speciesLowerFi}, ${Math.round(dist)} m)! Saalis jäi paikalleen.`;
     } else if (outcome === 'HAAVAKKO') {
       if (!hare.isWounded) {
         this.stats.woundedCount++;
@@ -860,13 +922,14 @@ export class SimulationEngine {
       }
     }
 
+    const finalMsgFi = isAuto ? `Automaattilaukaus: ${messageFi}` : messageFi;
     const record: ShotRecord = {
       id: `shot-${Math.round(this.timeSec * 10)}-${this.stats.shotsFired}`,
       timeSec: this.timeSec,
       pos: { ...hare.pos },
       distanceM: Math.round(dist),
       outcome,
-      messageFi,
+      messageFi: finalMsgFi,
     };
     this.shotRecords.push(record);
     this.markers.push({
@@ -877,7 +940,7 @@ export class SimulationEngine {
       createdAtSec: this.timeSec,
       note: `${Math.round(dist)} m`,
     });
-    this.addLog('HAVAINTO', messageFi, false);
+    this.addLog('HAVAINTO', finalMsgFi, false);
     this.activeEncounter = null;
     return record;
   }
@@ -960,10 +1023,17 @@ export class SimulationEngine {
         kind: 'JALKIHAVAINTO',
         pos: { ...res.pos },
         createdAtSec: this.timeSec,
-        note: res.directionHintFi,
+        note: res.speciesHintFi ? `${res.directionHintFi} · ${res.speciesHintFi}` : res.directionHintFi,
       });
     }
-    this.addLog('HAVAINTO', res.summaryFi + (res.found ? ` ${res.freshnessLabelFi}. ${res.directionHintFi}.` : ''), false);
+    this.addLog(
+      'HAVAINTO',
+      res.summaryFi +
+        (res.found
+          ? ` ${res.freshnessLabelFi}. ${res.directionHintFi}.${res.speciesHintFi ? ` ${res.speciesHintFi}.` : ''}`
+          : ''),
+      false
+    );
     return res;
   }
 
@@ -1022,6 +1092,12 @@ export class SimulationEngine {
     return req;
   }
 
+  consumeLastAutoShot(): ShotRecord | null {
+    const rec = this.lastAutoShotRecord;
+    this.lastAutoShotRecord = null;
+    return rec;
+  }
+
   getRemainingDaylightSec(): number {
     const duskEndSec = (this.weather.sunsetMinutes + 35) * 60;
     return Math.max(0, duskEndSec - this.timeSec);
@@ -1042,6 +1118,13 @@ export class SimulationEngine {
   }
 
   getDaySummary(): DaySummary {
+    const mountainHaresHarvested = this.hares.filter(
+      (h) => h.isHarvested && h.profile.species !== 'RUSAKKO'
+    ).length;
+    const europeanHaresHarvested = this.hares.filter(
+      (h) => h.isHarvested && h.profile.species === 'RUSAKKO'
+    ).length;
+
     return {
       seed: this.seed,
       mapId: this.map.presetId,
@@ -1064,6 +1147,8 @@ export class SimulationEngine {
       cleanKillsCount: this.stats.cleanKillsCount,
       woundedCount: this.stats.woundedCount,
       harvestedCount: this.stats.harvestedCount,
+      mountainHaresHarvested,
+      europeanHaresHarvested,
       dogFinalFatigue: this.dog.fatigue,
       totalBarks: this.dog.barksTotal,
     };

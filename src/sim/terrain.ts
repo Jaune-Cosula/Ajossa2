@@ -19,7 +19,7 @@ export const MAP_PRESETS: MapPreset[] = [
     nameFi: 'Peltokylä',
     subtitleFi: 'Peltoaukeat ja peltotiet',
     descriptionFi:
-      'Viljelyspeltoja, suoria peltoteitä ja valtaojia metsäsaarekkeiden lomassa. Rehevä maalaismaisema peltojen reunoille ja tuleville rusakkojahdeille.',
+      'Viljelyspeltoja, suoria peltoteitä ja valtaojia metsäsaarekkeiden lomassa. Rehevä maalaismaisema peltojen reunoille sekä rusakko- ja metsäjänisjahdeille.',
   },
 ];
 
@@ -638,13 +638,20 @@ export class WorldMap {
   }
 
   /**
-   * Etsii lähimmät suojaisat maastokohteet (käytetään sekä jäniksen että koiran haun suunnittelussa).
+   * Etsii lähimmän tie- tai polkupisteen (rusakko käyttää talvella mielellään myös polkuja).
    */
-  findNearestRoadPoint(pos: Vec2, maxDistM = 600): Vec2 | null {
+  findNearestRoadPoint(
+    pos: Vec2,
+    maxDistM = 600,
+    includePaths = false,
+    filter?: (pt: Vec2) => boolean
+  ): Vec2 | null {
     let best: Vec2 | null = null;
     let bestD2 = maxDistM * maxDistM;
-    for (const road of this.roads) {
+    const sources = includePaths ? [...this.roads, ...this.paths] : this.roads;
+    for (const road of sources) {
       for (const p of road.points) {
+        if (filter && !filter(p)) continue;
         const d2 = (p.x - pos.x) ** 2 + (p.y - pos.y) ** 2;
         if (d2 < bestD2) {
           bestD2 = d2;
@@ -656,27 +663,28 @@ export class WorldMap {
   }
 
   /**
-   * Etsii metsätieltä jatkopisteen (esim. 140–220 m eteenpäin pois uhasta), jotta jänis osaa juosta tietä pitkin.
+   * Etsii tieltä (tai polulta) jatkopisteen (esim. 140–220 m eteenpäin pois uhasta), jotta jänis osaa juosta uraa pitkin.
    */
-  findRoadRunPoint(pos: Vec2, threatPos: Vec2, minSteps = 3, maxSteps = 6): Vec2 | null {
-    let bestRoadIdx = -1;
+  findRoadRunPoint(pos: Vec2, threatPos: Vec2, minSteps = 3, maxSteps = 6, includePaths = false): Vec2 | null {
+    let bestFeatIdx = -1;
     let bestPtIdx = -1;
     let bestD2 = 45 * 45;
+    const sources = includePaths ? [...this.roads, ...this.paths] : this.roads;
 
-    for (let r = 0; r < this.roads.length; r++) {
-      const pts = this.roads[r].points;
+    for (let r = 0; r < sources.length; r++) {
+      const pts = sources[r].points;
       for (let i = 0; i < pts.length; i++) {
         const d2 = (pts[i].x - pos.x) ** 2 + (pts[i].y - pos.y) ** 2;
         if (d2 < bestD2) {
           bestD2 = d2;
-          bestRoadIdx = r;
+          bestFeatIdx = r;
           bestPtIdx = i;
         }
       }
     }
 
-    if (bestRoadIdx < 0) return null;
-    const pts = this.roads[bestRoadIdx].points;
+    if (bestFeatIdx < 0) return null;
+    const pts = sources[bestFeatIdx].points;
     const stepCount = minSteps + Math.floor((maxSteps - minSteps) * 0.6);
 
     const candPlus = pts[Math.min(pts.length - 1, bestPtIdx + stepCount)];
@@ -687,6 +695,24 @@ export class WorldMap {
     const chosen = distPlus >= distMinus ? candPlus : candMinus;
     if (Math.hypot(chosen.x - pos.x, chosen.y - pos.y) < 40) return null;
     return { ...chosen };
+  }
+
+  /**
+   * Palauttaa ruudukkootoksena tietyn maastotyypin sijainteja (esim. rusakoiden sijoittamiseen pelloille).
+   */
+  sampleTerrainPositions(kind: TerrainType, strideCells = 4): Vec2[] {
+    const out: Vec2[] = [];
+    for (let gy = 2; gy < GRID_DIM - 2; gy += strideCells) {
+      for (let gx = 2; gx < GRID_DIM - 2; gx += strideCells) {
+        if (this.baseCells[this.idx(gx, gy)] === kind) {
+          out.push({
+            x: (gx + 0.5) * CELL_SIZE_M,
+            y: (gy + 0.5) * CELL_SIZE_M,
+          });
+        }
+      }
+    }
+    return out;
   }
 
   hasTerrainNearby(pos: Vec2, kind: TerrainType, radiusM = 45): boolean {

@@ -424,6 +424,7 @@ export class MapRenderer {
       const drawLiveHare = (h: (typeof engine.hares)[number], isEncounterTarget: boolean) => {
         if (shownIds.has(h.profile.id)) return;
         shownIds.add(h.profile.id);
+        const isEuropean = h.profile.species === 'RUSAKKO';
         const hp = worldToScreen(h.pos.x, h.pos.y);
         if (isEncounterTarget) {
           ctx.strokeStyle = '#B45309';
@@ -432,18 +433,26 @@ export class MapRenderer {
           ctx.arc(hp.x, hp.y, 13, 0, Math.PI * 2);
           ctx.stroke();
         }
-        ctx.fillStyle = h.isWounded ? '#FEF3C7' : '#FFFFFF';
-        ctx.strokeStyle = isEncounterTarget ? '#B45309' : '#111827';
+        ctx.fillStyle = h.isWounded ? '#FEF3C7' : isEuropean ? '#FDE68A' : '#FFFFFF';
+        ctx.strokeStyle = isEncounterTarget ? '#B45309' : isEuropean ? '#92400E' : '#111827';
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(hp.x, hp.y, 5.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = isEncounterTarget ? '#92400E' : '#111827';
+        ctx.fillStyle = isEncounterTarget ? '#92400E' : isEuropean ? '#78350F' : '#111827';
         ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
         ctx.textAlign = 'left';
+        const speciesFi = isEuropean ? 'Rusakko' : 'Metsäjänis';
+        const speciesEn = isEuropean ? 'European hare' : 'Mountain hare';
         ctx.fillText(
-          isEncounterTarget ? (lang === 'en' ? 'Hare in range!' : 'Jänis hollilla!') : lang === 'en' ? 'Hare!' : 'Jänis!',
+          isEncounterTarget
+            ? lang === 'en'
+              ? `${speciesEn} in range!`
+              : `${speciesFi} hollilla!`
+            : lang === 'en'
+            ? `${speciesEn}!`
+            : `${speciesFi}!`,
           hp.x + 9,
           hp.y + 4
         );
@@ -557,9 +566,10 @@ export class MapRenderer {
 
     // Jänisten elinalueet, makuupaikat, yöreitit ja todelliset ajoreitit
     for (const h of engine.hares) {
+      const isEuropean = h.profile.species === 'RUSAKKO';
       if (opts.devMode && opts.showHareRanges) {
         const hc = worldToScreen(h.profile.homeCenter.x, h.profile.homeCenter.y);
-        ctx.strokeStyle = 'rgba(124, 58, 237, 0.25)';
+        ctx.strokeStyle = isEuropean ? 'rgba(217, 119, 6, 0.28)' : 'rgba(124, 58, 237, 0.25)';
         ctx.setLineDash([6, 6]);
         ctx.lineWidth = 1.2;
         ctx.beginPath();
@@ -569,14 +579,14 @@ export class MapRenderer {
 
         for (const bed of h.profile.beddingSpots) {
           const bp = worldToScreen(bed.x, bed.y);
-          ctx.fillStyle = 'rgba(124, 58, 237, 0.45)';
+          ctx.fillStyle = isEuropean ? 'rgba(217, 119, 6, 0.45)' : 'rgba(124, 58, 237, 0.45)';
           ctx.fillRect(bp.x - 3, bp.y - 3, 6, 6);
         }
       }
 
       // Yöreitti
       if (h.nightPath.length > 1) {
-        ctx.strokeStyle = 'rgba(99, 102, 241, 0.38)';
+        ctx.strokeStyle = isEuropean ? 'rgba(217, 119, 6, 0.34)' : 'rgba(99, 102, 241, 0.38)';
         ctx.lineWidth = 1.2;
         ctx.beginPath();
         h.nightPath.forEach((pt, idx) => {
@@ -589,7 +599,7 @@ export class MapRenderer {
 
       // Päiväreitti (todellinen pakoreitti)
       if (h.truePath.length > 1) {
-        ctx.strokeStyle = '#7C3AED';
+        ctx.strokeStyle = isEuropean ? '#D97706' : '#7C3AED';
         ctx.lineWidth = 2.0;
         ctx.beginPath();
         h.truePath.forEach((pt, idx) => {
@@ -602,7 +612,7 @@ export class MapRenderer {
 
       // Todellinen jänissijainti
       const hp = worldToScreen(h.pos.x, h.pos.y);
-      ctx.fillStyle = h.isHarvested ? '#475569' : h.isWounded ? '#D97706' : '#7C3AED';
+      ctx.fillStyle = h.isHarvested ? '#475569' : h.isWounded ? '#B91C1C' : isEuropean ? '#D97706' : '#7C3AED';
       ctx.strokeStyle = '#FFFFFF';
       ctx.lineWidth = 1.6;
       ctx.beginPath();
@@ -612,9 +622,16 @@ export class MapRenderer {
 
       if (opts.devMode) {
         const lang: Language = opts.lang ?? 'fi';
-        ctx.fillStyle = h.isHarvested ? '#334155' : '#4C1D95';
+        ctx.fillStyle = h.isHarvested ? '#334155' : isEuropean ? '#92400E' : '#4C1D95';
         ctx.font = '600 10px "IBM Plex Mono", monospace';
         ctx.textAlign = 'left';
+        const speciesTag = isEuropean
+          ? lang === 'en'
+            ? 'Eur.'
+            : 'rusakko'
+          : lang === 'en'
+          ? 'Mtn.'
+          : 'jänis';
         const suffix = h.isHarvested
           ? lang === 'en'
             ? 'BAGGED'
@@ -622,7 +639,7 @@ export class MapRenderer {
           : h.isWounded
           ? `${getHareBehaviorLoc(h.behavior, lang)} (${lang === 'en' ? 'wounded' : 'haavakko'})`
           : getHareBehaviorLoc(h.behavior, lang);
-        ctx.fillText(`${h.profile.id} · ${suffix}`, hp.x + 8, hp.y + 3);
+        ctx.fillText(`${h.profile.id} [${speciesTag}] · ${suffix}`, hp.x + 8, hp.y + 3);
       }
     }
 

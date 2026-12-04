@@ -8,15 +8,17 @@ import { TERRAIN_TABLE } from '../sim/weather';
 interface EncounterOverlayProps {
   encounter: HuntingEncounter;
   currentTimeSec: number;
+  autoShootEnabled?: boolean;
   onShoot: () => void;
   onLetPass: () => void;
 }
 
-const ENCOUNTER_WINDOW_SEC = 6.5;
+const ENCOUNTER_WINDOW_SEC = 8.0;
 
 export const EncounterOverlay: React.FC<EncounterOverlayProps> = ({
   encounter,
   currentTimeSec,
+  autoShootEnabled = false,
   onShoot,
   onLetPass,
 }) => {
@@ -40,13 +42,34 @@ export const EncounterOverlay: React.FC<EncounterOverlayProps> = ({
     if (matchedKey) terrainName = TERRAIN_EN[matchedKey];
   }
 
+  const cleanPct = Math.round(
+    (encounter.cleanChance ??
+      (encounter.distanceM <= 22 ? 0.8 : encounter.distanceM <= 32 ? 0.62 : encounter.distanceM <= 40 ? 0.34 : 0.14)) *
+      100
+  );
+  const woundPct = Math.round(
+    (encounter.woundChance ?? (encounter.distanceM <= 22 ? 0.14 : encounter.distanceM <= 32 ? 0.22 : 0.26)) * 100
+  );
+  const missPct = Math.max(0, 100 - cleanPct - woundPct);
+
+  const oddsToneClass =
+    cleanPct >= 55
+      ? 'text-[#15803D] bg-[#ECFDF3] border-[#BBF7D0]'
+      : cleanPct >= 32
+      ? 'text-[#B45309] bg-[#FFFBEB] border-[#FDE68A]'
+      : 'text-[#B91C1C] bg-[#FEF2F2] border-[#FECACA]';
+
   return (
-    <div className="absolute left-1/2 top-4 z-20 w-[min(92vw,390px)] -translate-x-1/2 rounded-xl border border-[#B9C2B6] bg-[#FAFBF9]/96 p-4 shadow-lg backdrop-blur-xs">
+    <div className="absolute left-1/2 top-4 z-20 w-[min(92vw,396px)] -translate-x-1/2 rounded-xl border border-[#B9C2B6] bg-[#FAFBF9]/96 p-4 shadow-lg backdrop-blur-xs">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Crosshair className="h-4 w-4 text-[#B45309]" />
           <h3 className="font-display text-sm font-bold text-[#1A201C]">
-            {t.encounterTitle}
+            {encounter.species === 'RUSAKKO'
+              ? t.encounterTitleEuropean
+              : encounter.species === 'METSAJANIS'
+              ? t.encounterTitleMountain
+              : t.encounterTitle}
           </h3>
         </div>
         <span className="font-mono text-xs font-semibold tabular-nums text-[#78350F]">
@@ -86,6 +109,34 @@ export const EncounterOverlay: React.FC<EncounterOverlayProps> = ({
             {getShotQualityLoc(encounter.shotQualityLabelFi, lang)}
           </div>
         </div>
+      </div>
+
+      {/* Onnistumismahdollisuuden visuaalinen mittari */}
+      <div className="mt-3 rounded-lg border border-[#E1E5DF] bg-white p-2.5">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="font-medium text-[#4C5850]">{t.shotOddsTitle}</span>
+          <span className={`rounded border px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums ${oddsToneClass}`}>
+            {cleanPct} %
+          </span>
+        </div>
+        <div className="mt-1.5 flex h-2 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
+          <div className="h-full bg-[#15803D] transition-all duration-150" style={{ width: `${cleanPct}%` }} />
+          <div className="h-full bg-[#D97706] transition-all duration-150" style={{ width: `${woundPct}%` }} />
+          <div className="h-full bg-[#CBD5E1] transition-all duration-150" style={{ width: `${missPct}%` }} />
+        </div>
+        <div className="mt-1.5 font-mono text-[10px] tabular-nums text-[#5A655E]">
+          {t.shotOddsBreakdown(cleanPct, woundPct, missPct)}
+        </div>
+        {encounter.distanceM > 36 && !encounter.dogBehindLineDanger && (
+          <div className="mt-1 text-[11px] font-medium text-[#B45309]">
+            {t.shotLongRangeWarn}
+          </div>
+        )}
+        {autoShootEnabled && !encounter.dogBehindLineDanger && (
+          <div className="mt-1 text-[11px] font-medium text-[#2F5233]">
+            {t.autoShootWaiting}
+          </div>
+        )}
       </div>
 
       {encounter.dogBehindLineDanger && (

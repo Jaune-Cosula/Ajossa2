@@ -47,10 +47,18 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
     { label: t.summaryShots, value: t.pcsUnit(summary.shotsFired) },
     {
       label: t.summaryHarvests,
-      value:
-        summary.woundedCount > 0
-          ? t.summaryHarvestBreakdown(summary.harvestedCount, summary.cleanKillsCount, summary.woundedCount)
-          : t.pcsUnit(summary.harvestedCount),
+      value: (() => {
+        const mtn = summary.mountainHaresHarvested ?? 0;
+        const eur = summary.europeanHaresHarvested ?? 0;
+        const base =
+          summary.woundedCount > 0
+            ? t.summaryHarvestBreakdown(summary.harvestedCount, summary.cleanKillsCount, summary.woundedCount)
+            : t.pcsUnit(summary.harvestedCount);
+        if (summary.harvestedCount > 0 && (mtn > 0 || eur > 0)) {
+          return `${base} · ${t.summarySpeciesBreakdown(mtn, eur)}`;
+        }
+        return base;
+      })(),
     },
     { label: t.summaryTotalBarks, value: t.summaryTotalBarksVal(summary.totalBarks) },
     { label: t.summaryFatigue, value: `${Math.round(summary.dogFinalFatigue * 100)} %` },
