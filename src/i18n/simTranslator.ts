@@ -72,12 +72,13 @@ export const DOG_MODE_EN: Record<DogStateMode, string> = {
   KYTKETTYNA: 'On leash',
   VAPAA_HAKU: 'Free search',
   YOJALJEN_SELVITYS: 'Cold trailing',
-  YLOSOTTO: 'Jumping hare',
+  YLOSOTTO: 'Jumping quarry',
   AJO: 'In drive',
   HUKKA: 'Check / loss',
   HUKKATYOSKENTELY: 'Working loss',
   HAUN_JATKAMINEN: 'Resuming search',
   PALUU: 'Returning',
+  SEISONTAHAUKKU: 'Baying at bay',
 };
 
 export const HARE_BEHAVIOR_EN: Record<HareBehaviorState, string> = {
@@ -87,6 +88,8 @@ export const HARE_BEHAVIOR_EN: Record<HareBehaviorState, string> = {
   PAKO_AJO: 'Fleeing drive',
   PALUUPERA: 'Backtracking',
   PIILOSSA: 'Hiding',
+  SEISONNASSA: 'Bayed',
+  LUOLASSA: 'In den',
 };
 
 export const SCENARIO_EN: Record<TestScenarioId, { name: string; description: string }> = {
@@ -161,6 +164,7 @@ const SKILL_LABEL_EN: Record<string, string> = {
   loss: 'Check work',
   grit: 'Grit & drive passion',
   obedience: 'Obedience',
+  predator: 'Predator drive',
 };
 
 const SKILL_RATING_EN: Record<string, string> = {
@@ -207,6 +211,11 @@ const SKILL_RATING_EN: Record<string, string> = {
   'Tottelee kutsua hyvin': 'Obeys recall well',
   'Kuulee kutsun hausta, ajossa itsepäinen': 'Recalls from search, stubborn in drive',
   'Vahvatahtoinen ja itsepäinen': 'Strong-willed and independent',
+
+  'Korkea, syttyy ketulle ja supille': 'High, eagerly takes fox and raccoon dog',
+  'Kohtalainen, pysäyttää supin': 'Moderate, holds raccoon dogs at bay',
+  'Vähäinen, keskittyy lähinnä jänikseen': 'Low, mostly sticks to hares',
+  'Erittäin pieni, ohittaa pedotkin': 'Very low, ignores predators',
 };
 
 const HARE_NAME_EN: Record<string, string> = {
@@ -222,6 +231,13 @@ const HARE_NAME_EN: Record<string, string> = {
   'Kyläaukean naaras': 'Kyläaukea Doe',
   'Ojanvarren kulkija': 'Ditchside Roamer',
   'Kesantopellon rusakko': 'Fallow-Field European Hare',
+  'Kalliorinteen kettu': 'Kalliorinne Red Fox',
+  'Alapellon punaturkki': 'Alapelto Red Fox',
+  'Korvensuon kettu': 'Korvensuo Red Fox',
+  'Ojanvarren supikoira': 'Ditchbank Raccoon Dog',
+  'Kuusikon tuhisija': 'Spruce-Stand Raccoon Dog',
+  'Ladonlaidan supi': 'Barn-Edge Raccoon Dog',
+  'Rummun supikoira': 'Culvert Raccoon Dog',
 };
 
 const DIR_TO_EN: Record<string, string> = {
@@ -292,6 +308,8 @@ const FRESHNESS_EN: Record<string, string> = {
 const SPECIES_HINT_EN: Record<string, string> = {
   'Kapeampi, terävämpi käpäläjälki (rusakko)': 'Narrower, sharper paw print (European hare)',
   'Leveä lumikenkäjälki (metsäjänis)': 'Wide snowshoe-like print (mountain hare)',
+  'Suoraviivainen helminauhajälki (kettu)': 'Straight beaded line of tracks (red fox)',
+  'Pieni töpöttävä käpäläjälki kahden tassun parina (supikoira)': 'Small trotting paired paw prints (raccoon dog)',
 };
 
 const SHOT_QUALITY_EN: Record<string, string> = {
@@ -384,6 +402,12 @@ export function getHareNameLoc(nameFi: string, lang: Language): string {
 export function getHareSpeciesLoc(species: HareSpecies | undefined, lang: Language): string {
   if (species === 'RUSAKKO') {
     return lang === 'en' ? 'European hare' : 'Rusakko';
+  }
+  if (species === 'KETTU') {
+    return lang === 'en' ? 'Red fox' : 'Kettu';
+  }
+  if (species === 'SUPIKOIRA') {
+    return lang === 'en' ? 'Raccoon dog' : 'Supikoira';
   }
   return lang === 'en' ? 'Mountain hare' : 'Metsäjänis';
 }
@@ -504,11 +528,16 @@ export function getMarkerLabelLoc(label: string, lang: Language): string {
   const exact: Record<string, string> = {
     'Kaato (haavakko)': 'Harvest (wounded)',
     'Kaato (koira löysi)': 'Harvest (hound found)',
+    'Kaato (supikoira)': 'Dispatched (raccoon dog)',
+    'Supikoira (koira lopetti)': 'Raccoon dog (hound finished)',
+    'Supikoira (koira otti kiinni)': 'Raccoon dog (hound caught)',
     Kaato: 'Clean kill',
     Haavakko: 'Wounded',
     Ohilaukaus: 'Miss',
     Rusakkohavainto: 'European hare sighting',
     Jänishavainto: 'Mountain hare sighting',
+    Kettuhavainto: 'Red fox sighting',
+    Supikoirahavainto: 'Raccoon dog sighting',
     Merkintä: 'Marker',
     ...FRESHNESS_EN,
   };
@@ -555,7 +584,14 @@ export function translateSimText(textFi: string, lang: Language): string {
     'Testitilanne: Kutsuit väsyneen koiran luoksesi.': 'Scenario: You recalled the tired hound.',
     'Hämärä laskeutui metsään. Metsästyspäivä päättyi.': 'Dusk fell over the forest. The hunting day has ended.',
     'Tilanne meni ohi — jänis katosi näkyvistä.': 'Opportunity passed — the hare vanished from sight.',
+    'Tilanne meni ohi — kettu katosi näkyvistä.': 'Opportunity passed — the red fox vanished from sight.',
+    'Tilanne meni ohi — supikoira katosi näkyvistä.': 'Opportunity passed — the raccoon dog vanished from sight.',
+    'Tilanne meni ohi — riista katosi näkyvistä.': 'Opportunity passed — the quarry vanished from sight.',
     'Annoit jäniksen mennä ampumatta.': 'You let the hare pass without shooting.',
+    'Annoit ketun mennä ampumatta.': 'You let the fox pass without shooting.',
+    'Annoit supikoiran mennä ampumatta.': 'You let the raccoon dog pass without shooting.',
+    'Lopetit seisontahaukussa olleen supikoiran. Koira vapautui jatkamaan hakua.':
+      'Dispatched the bayed raccoon dog. The hound resumed searching.',
     'Päätit metsästyspäivän.': 'You ended the hunting day.',
     'Koira kuuli kutsun ja kääntyi palaamaan.': 'Hound heard the recall and turned to return.',
     'Maastossa ei erotu jäniksen jälkiä tällä kohdalla.': 'No hare tracks visible at this spot.',
@@ -575,36 +611,63 @@ export function translateSimText(textFi: string, lang: Language): string {
   }
 
   // 3. Sighting & shot messages
-  m = /^Näköhavainto! (Metsäjänis|Rusakko|Jänis) ylitti maastokohdan (\d+) metrin päässä\.$/.exec(textFi);
+  m = /^Näköhavainto! (Metsäjänis|Rusakko|Kettu|Supikoira|Jänis) ylitti maastokohdan (\d+) metrin päässä\.$/.exec(textFi);
   if (m) {
     const spEn =
-      m[1] === 'Rusakko' ? 'European hare' : m[1] === 'Metsäjänis' ? 'Mountain hare' : 'Hare';
+      m[1] === 'Rusakko'
+        ? 'European hare'
+        : m[1] === 'Kettu'
+        ? 'Red fox'
+        : m[1] === 'Supikoira'
+        ? 'Raccoon dog'
+        : m[1] === 'Metsäjänis'
+        ? 'Mountain hare'
+        : 'Hare';
     return `Visual sighting! ${spEn} crossed an opening ${m[2]} m away.`;
   }
 
-  m = /^Ampumatilanne! (Metsäjänis|Rusakko|Jänis) hollilla \((\d+) m, ([^)]+)\)\.$/.exec(textFi);
+  m = /^Ampumatilanne! (Metsäjänis|Rusakko|Kettu|Supikoira|Jänis) hollilla \((\d+) m, ([^)]+)\)\.$/.exec(textFi);
   if (m) {
     const spEn =
-      m[1] === 'Rusakko' ? 'European hare' : m[1] === 'Metsäjänis' ? 'Mountain hare' : 'Hare';
+      m[1] === 'Rusakko'
+        ? 'European hare'
+        : m[1] === 'Kettu'
+        ? 'Red fox'
+        : m[1] === 'Supikoira'
+        ? 'Raccoon dog'
+        : m[1] === 'Metsäjänis'
+        ? 'Mountain hare'
+        : 'Hare';
     const tEn = TERRAIN_LOWER_TO_EN[m[3]] ?? m[3];
     return `Shot opportunity! ${spEn} in range (${m[2]} m, ${tEn}).`;
   }
 
-  m = /^Puhdas kaato \((?:(metsäjänis|rusakko), )?(\d+) m\)! (?:Jänis|Saalis) jäi paikalleen\.$/.exec(textFi);
+  m = /^Puhdas kaato \((?:(metsäjänis|rusakko|kettu|supikoira), )?(\d+) m\)! (?:Jänis|Saalis) jäi paikalleen\.$/.exec(textFi);
   if (m) {
     if (m[1] === 'rusakko') return `Clean kill (European hare, ${m[2]} m)! Dropped on the spot.`;
+    if (m[1] === 'kettu') return `Clean kill (red fox, ${m[2]} m)! Dropped on the spot.`;
+    if (m[1] === 'supikoira') return `Clean kill (raccoon dog, ${m[2]} m)! Dropped on the spot.`;
     if (m[1] === 'metsäjänis') return `Clean kill (mountain hare, ${m[2]} m)! Dropped on the spot.`;
-    return `Clean kill (${m[2]} m)! The hare dropped on the spot.`;
+    return `Clean kill (${m[2]} m)! Dropped on the spot.`;
   }
 
-  m = /^Haavakko \((\d+) m\)! Jänis sai osuman ja pakeni tiheikköön\.$/.exec(textFi);
-  if (m) return `Wounded hare (${m[1]} m)! The hare was hit and bolted into thick cover.`;
+  m = /^Haavakko \((\d+) m\)! (Jänis|Kettu|Supikoira) sai osuman ja pakeni tiheikköön\.$/.exec(textFi);
+  if (m) {
+    const subj = m[2] === 'Kettu' ? 'fox' : m[2] === 'Supikoira' ? 'raccoon dog' : 'hare';
+    return `Wounded ${subj} (${m[1]} m)! The ${subj} was hit and bolted into thick cover.`;
+  }
 
-  m = /^Ohilaukaus \((\d+) m\)! Jänis säikähti ja pakeni kovaa vauhtia\.$/.exec(textFi);
-  if (m) return `Missed shot (${m[1]} m)! The hare spooked and fled at full speed.`;
+  m = /^Ohilaukaus \((\d+) m\)! (Jänis|Kettu|Supikoira) säikähti ja pakeni kovaa vauhtia\.$/.exec(textFi);
+  if (m) {
+    const subj = m[2] === 'Kettu' ? 'fox' : m[2] === 'Supikoira' ? 'raccoon dog' : 'hare';
+    return `Missed shot (${m[1]} m)! The ${subj} spooked and fled at full speed.`;
+  }
 
-  m = /^Löysit haavoittuneen jäniksen \(([^)]+)\) tiheiköstä ja saalis varmistui\.$/.exec(textFi);
-  if (m) return `Found the wounded hare (${getHareNameLoc(m[1], 'en')}) in thick cover and recovered the bag.`;
+  m = /^Löysit haavoittuneen (jäniksen|ketun|supikoiran) \(([^)]+)\) tiheiköstä ja saalis varmistui\.$/.exec(textFi);
+  if (m) {
+    const subj = m[1] === 'ketun' ? 'fox' : m[1] === 'supikoiran' ? 'raccoon dog' : 'hare';
+    return `Found the wounded ${subj} (${getHareNameLoc(m[2], 'en')}) in thick cover and recovered the bag.`;
+  }
 
   // 4. Hunter commands & pass spots
   m = /^Laskit koiran \(([^)]+)\) irti hakuun\.$/.exec(textFi);
@@ -660,16 +723,19 @@ export function translateSimText(textFi: string, lang: Language): string {
   if (m) return `Check / loss: ${LOSS_REASON_EN[m[1]] ?? m[1]}.`;
 
   m = /^(.+) saapui kaadolle ja kääntyy palaamaan\.$/.exec(textFi);
-  if (m) return `${m[1]} reached the downed hare and is turning back.`;
+  if (m) return `${m[1]} reached the downed quarry and is turning back.`;
 
-  m = /^(.+) löysi haavoittuneen jäniksen ja saalis varmistui!$/.exec(textFi);
-  if (m) return `${m[1]} found the wounded hare and secured the recovery!`;
+  m = /^(.+) löysi haavoittuneen (jäniksen|ketun|supikoiran) ja saalis varmistui!$/.exec(textFi);
+  if (m) {
+    const subj = m[2] === 'ketun' ? 'fox' : m[2] === 'supikoiran' ? 'raccoon dog' : 'hare';
+    return `${m[1]} found the wounded ${subj} and secured the recovery!`;
+  }
 
   m = /^(.+) jatkaa työskentelyä kutsusta huolimatta\.$/.exec(textFi);
   if (m) return `${m[1]} keeps working despite the recall.`;
 
-  m = /^(.+) sai näköhavainnon ja nosti jäniksen ylös!$/.exec(textFi);
-  if (m) return `${m[1]} spotted and jumped the hare!`;
+  m = /^(.+) sai näköhavainnon ja nosti (?:jäniksen|riistan) ylös!$/.exec(textFi);
+  if (m) return `${m[1]} spotted and jumped the quarry!`;
 
   m = /^(.+) osui aivan tuoreelle jäljelle\.$/.exec(textFi);
   if (m) return `${m[1]} struck a steaming-hot trail.`;
@@ -677,14 +743,14 @@ export function translateSimText(textFi: string, lang: Language): string {
   m = /^(.+) löysi yöjäljen \(ikä ~(\d+) min\)\.$/.exec(textFi);
   if (m) return `${m[1]} found a night trail (age ~${m[2]} min).`;
 
-  m = /^(.+) nosti jäniksen makuulta!$/.exec(textFi);
-  if (m) return `${m[1]} jumped the hare from its form!`;
+  m = /^(.+) nosti (?:jäniksen|riistan) makuulta!$/.exec(textFi);
+  if (m) return `${m[1]} jumped the quarry from its bed!`;
 
-  m = /^(.+) sai ajetun jäniksen jäljen alle 5 min iässä ja jatkoi ajohaukkua\.$/.exec(textFi);
-  if (m) return `${m[1]} recovered the chased hare's trail under 5 min old and resumed drive barking.`;
+  m = /^(.+) sai ajetun (?:jäniksen|riistan) jäljen alle 5 min iässä ja jatkoi ajohaukkua\.$/.exec(textFi);
+  if (m) return `${m[1]} recovered the chased trail under 5 min old and resumed drive barking.`;
 
-  m = /^(.+) otti kuuman jäljen ja nosti jäniksen\.$/.exec(textFi);
-  if (m) return `${m[1]} took a hot trail and jumped the hare.`;
+  m = /^(.+) otti kuuman jäljen ja nosti (?:jäniksen|riistan)\.$/.exec(textFi);
+  if (m) return `${m[1]} took a hot trail and jumped the quarry.`;
 
   m = /^(.+) alkoi kiertää aluetta vauhdilla ilmavainulla \("remuaminen"\)\.$/.exec(textFi);
   if (m) return `${m[1]} began briskly quartering the area by air scent.`;
@@ -722,9 +788,36 @@ export function translateSimText(textFi: string, lang: Language): string {
   m = /^(.+) palasi metsästäjän luokse ja on otettavissa kiinni\.$/.exec(textFi);
   if (m) return `${m[1]} returned to you and can now be leashed.`;
 
-  // 7. Hare AI dev events
+  m = /^(.+) jäi paikalleen tiheään seisontahaukkuun!$/.exec(textFi);
+  if (m) return `${m[1]} stopped in steady stationary baying!`;
+
+  m = /^(.+) pysäytti supikoiran \(([^)]+)\) seisontahaukkuun\.$/.exec(textFi);
+  if (m) return `${m[1]} held the raccoon dog (${getHareNameLoc(m[2], 'en')}) at bay.`;
+
+  m = /^(.+) kävi supikoiraan kiinni ja jatkoi hakua\.$/.exec(textFi);
+  if (m) return `${m[1]} grabbed and dispatched the raccoon dog, then resumed searching.`;
+
+  m = /^(.+) otti supikoiran kiinni ja jatkoi hakua\.$/.exec(textFi);
+  if (m) return `${m[1]} caught the raccoon dog and resumed searching.`;
+
+  m = /^(.+) rohkaistui saapumisestasi ja lopetti supikoiran itse!$/.exec(textFi);
+  if (m) return `${m[1]} grew bold from your arrival and finished the raccoon dog itself!`;
+
+  m = /^(.+) jätti pitkän seisontahaukun ja jatkoi hakua\.$/.exec(textFi);
+  if (m) return `${m[1]} left the long baying standoff and resumed searching.`;
+
+  m = /^(.+) vapautui seisontahaukusta ja jatkaa hakua\.$/.exec(textFi);
+  if (m) return `${m[1]} cleared the baying standoff and resumed searching.`;
+
+  m = /^(.+) vaihtoi kesken ajon ketun jäljelle!$/.exec(textFi);
+  if (m) return `${m[1]} switched mid-drive onto a red fox trail!`;
+
+  m = /^(.+) ajoi ketun luolaan \/ piiloon ja siirtyi uuteen hakuun\.$/.exec(textFi);
+  if (m) return `${m[1]} drove the fox to ground in a den and resumed searching.`;
+
+  // 7. Hare / predator AI dev events
   m = /^(.+) karkottui makuulta \((\d+) m päästä\)\.$/.exec(textFi);
-  if (m) return `${getHareNameLoc(m[1], 'en')} flushed from its form (${m[2]} m away).`;
+  if (m) return `${getHareNameLoc(m[1], 'en')} flushed from its bed (${m[2]} m away).`;
 
   m = /^(.+) lähti liikkeelle tiheiköstä\.$/.exec(textFi);
   if (m) return `${getHareNameLoc(m[1], 'en')} slipped out of thick cover.`;
@@ -740,6 +833,9 @@ export function translateSimText(textFi: string, lang: Language): string {
 
   m = /^(.+) \(haavakko\) lyyhistyi tiheikköön\.$/.exec(textFi);
   if (m) return `${getHareNameLoc(m[1], 'en')} (wounded) collapsed into cover.`;
+
+  m = /^(.+) pujahti suojaan luolaan \/ louhikkoon\.$/.exec(textFi);
+  if (m) return `${getHareNameLoc(m[1], 'en')} slipped into a den / boulder refuge.`;
 
   m = /^(.+) pysähtyi kuuntelemaan tiheikköön\.$/.exec(textFi);
   if (m) return `${getHareNameLoc(m[1], 'en')} stopped to listen in thick cover.`;

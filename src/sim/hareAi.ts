@@ -5,6 +5,40 @@ import { HareProfile, HareSpecies, HareState, TerrainType, Vec2, WeatherPreset }
 
 const HARE_NAMES = ['Haapamäen jänis', 'Korvensuon vanha uros', 'Ristisalon naaras', 'Kalliorinteen nuori jänis', 'Sammalkorven jänis', 'Alapellon kulkija'];
 const RUSAKKO_NAMES = ['Alapellon rusakko', 'Rantapellon uros', 'Peltotien rusakko', 'Kyläaukean naaras', 'Ojanvarren kulkija', 'Kesantopellon rusakko'];
+const FOX_NAMES = ['Kalliorinteen kettu', 'Alapellon punaturkki', 'Korvensuon kettu'];
+const RACCOON_DOG_NAMES = ['Ojanvarren supikoira', 'Kuusikon tuhisija', 'Ladonlaidan supi', 'Rummun supikoira'];
+
+function buildInitialAnimalState(profile: HareProfile, startPos: Vec2, heading: number, targetPos: Vec2): HareState {
+  return {
+    profile,
+    pos: { ...startPos },
+    heading,
+    speedMs: 0,
+    behavior: 'YOLIKE',
+    energy: 0.95,
+    stress: 0,
+    lastThreatPos: null,
+    lastThreatTimeSec: -9999,
+    targetPos: { ...targetPos },
+    waypoints: [],
+    backtrackRemainingSec: 0,
+    backtrackDir: { x: 1, y: 0 },
+    lastFlushTimeSec: -9999,
+    lastBacktrackTimeSec: -9999,
+    pauseRemainingSec: 0,
+    trailRecordTimer: 0,
+    truePath: [{ ...startPos }],
+    nightPath: [{ ...startPos }],
+    sightingsCount: 0,
+    lastSightedSec: -9999,
+    lastEncounterSec: -9999,
+    isWounded: false,
+    woundSeverity: 0,
+    isCollapsed: false,
+    isHarvested: false,
+    dogVerifiedHarvest: false,
+  };
+}
 
 export function createHares(
   map: WorldMap,
@@ -99,36 +133,100 @@ export function createHares(
       beddingSpots,
     };
 
-    const startPos = { ...beddingSpots[0] };
-    hares.push({
-      profile,
-      pos: startPos,
-      heading: rng.angle(),
-      speedMs: 0,
-      behavior: 'YOLIKE',
-      energy: 0.95,
-      stress: 0,
-      lastThreatPos: null,
-      lastThreatTimeSec: -9999,
-      targetPos: { ...feedingSpots[0] },
-      waypoints: [],
-      backtrackRemainingSec: 0,
-      backtrackDir: { x: 1, y: 0 },
-      lastFlushTimeSec: -9999,
-      lastBacktrackTimeSec: -9999,
-      pauseRemainingSec: 0,
-      trailRecordTimer: 0,
-      truePath: [{ ...startPos }],
-      nightPath: [{ ...startPos }],
-      sightingsCount: 0,
-      lastSightedSec: -9999,
-      lastEncounterSec: -9999,
-      isWounded: false,
-      woundSeverity: 0,
-      isCollapsed: false,
-      isHarvested: false,
-      dogVerifiedHarvest: false,
-    });
+    hares.push(buildInitialAnimalState(profile, beddingSpots[0], rng.angle(), feedingSpots[0]));
+  }
+
+  // Kettu: harvinaisempi (ei läheskään joka päivä, ja jos on, vain yksi yksilö)
+  if (rng.next() < 0.45) {
+    const foxAngle = rng.angle();
+    const foxDist = rng.range(520, 1080);
+    const foxHome = map.clampToWorld(
+      {
+        x: map.sizeM * 0.5 + Math.cos(foxAngle) * foxDist,
+        y: map.sizeM * 0.5 + Math.sin(foxAngle) * foxDist,
+      },
+      380
+    );
+    const foxFeeding = findHabitatSpots(map, rng, foxHome, 720, 4, (t) =>
+      t === 'PELTO' || t === 'HAKKUU' || t === 'OJA' || t === 'SEKAMETSA'
+    );
+    const foxBedding = findHabitatSpots(map, rng, foxHome, 520, 3, (t) =>
+      t === 'KUUSIKKO' || t === 'MANNIKKO' || t === 'TAIMIKKO'
+    );
+    const denSpots = [...map.denSites]
+      .sort((a, b) => Math.hypot(a.pos.x - foxHome.x, a.pos.y - foxHome.y) - Math.hypot(b.pos.x - foxHome.x, b.pos.y - foxHome.y))
+      .slice(0, 3)
+      .map((d) => ({ ...d.pos }));
+    if (denSpots.length === 0) {
+      denSpots.push({ ...foxBedding[0] });
+    }
+    const foxExp = rng.range(0.55, 0.95);
+    const foxProfile: HareProfile = {
+      id: 'fox-1',
+      species: 'KETTU',
+      nameFi: rng.pick(FOX_NAMES),
+      ageYears: Number((2 + foxExp * 4).toFixed(1)),
+      experience: foxExp,
+      boldness: rng.range(0.30, 0.65),
+      roadAffinity: rng.range(0.32, 0.62),
+      homeCenter: foxHome,
+      homeRadius: rng.range(780, 1150),
+      secondaryCenter: map.clampToWorld(
+        {
+          x: map.sizeM - foxHome.x + rng.range(-250, 250),
+          y: map.sizeM - foxHome.y + rng.range(-250, 250),
+        },
+        300
+      ),
+      feedingSpots: foxFeeding,
+      beddingSpots: foxBedding,
+      denSpots,
+    };
+    hares.push(buildInitialAnimalState(foxProfile, foxBedding[0], rng.angle(), foxFeeding[0]));
+  }
+
+  // Supikoira: selvästi yleisempi kuin kettu, ja esiintyessään yleensä parina (2 yksilöä)
+  if (rng.next() < 0.72) {
+    const ditchSpots = map.sampleTerrainPositions('OJA', 6);
+    const spruceSpots = map.sampleTerrainPositions('KUUSIKKO', 6);
+    const anchorPool = ditchSpots.length > 0 ? ditchSpots : spruceSpots;
+    const baseAnchor =
+      anchorPool.length > 0
+        ? rng.pick(anchorPool)
+        : map.clampToWorld({ x: rng.range(500, 2500), y: rng.range(500, 2500) }, 350);
+
+    for (let s = 0; s < 2; s++) {
+      const pairAngle = rng.angle();
+      const pairDist = s === 0 ? rng.range(30, 110) : rng.range(110, 290);
+      const supiHome = map.clampToWorld(
+        {
+          x: baseAnchor.x + Math.cos(pairAngle) * pairDist,
+          y: baseAnchor.y + Math.sin(pairAngle) * pairDist,
+        },
+        260
+      );
+      const supiFeed = findHabitatSpots(map, rng, supiHome, 260, 3, (t) =>
+        t === 'OJA' || t === 'PELTO' || t === 'KUUSIKKO' || t === 'SEKAMETSA'
+      );
+      const supiBed = findHabitatSpots(map, rng, supiHome, 220, 3, (t) =>
+        t === 'KUUSIKKO' || t === 'TAIMIKKO' || t === 'OJA'
+      );
+      const supiProfile: HareProfile = {
+        id: `supi-${s + 1}`,
+        species: 'SUPIKOIRA',
+        nameFi: RACCOON_DOG_NAMES[(s + Math.floor(rng.next() * 2)) % RACCOON_DOG_NAMES.length],
+        ageYears: Number(rng.range(1.5, 4.5).toFixed(1)),
+        experience: rng.range(0.25, 0.60),
+        boldness: rng.range(0.15, 0.40),
+        roadAffinity: 0.08,
+        homeCenter: supiHome,
+        homeRadius: rng.range(240, 380),
+        secondaryCenter: { ...supiHome },
+        feedingSpots: supiFeed,
+        beddingSpots: supiBed,
+      };
+      hares.push(buildInitialAnimalState(supiProfile, supiBed[0], rng.angle(), supiFeed[0]));
+    }
   }
 
   return hares;
@@ -188,10 +286,14 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
   const { dtSec, timeSec, isNightPhase, map, scent, weather, rng, threats, backtrackFreqMult, onEvent } = ctx;
   const curTerrain = map.getTerrainAt(hare.pos.x, hare.pos.y);
   const props = map.getPropertiesAt(hare.pos.x, hare.pos.y);
-  const isEuropean = hare.profile.species === 'RUSAKKO';
+  const species = hare.profile.species ?? 'METSAJANIS';
+  const isEuropean = species === 'RUSAKKO';
+  const isFox = species === 'KETTU';
+  const isRaccoonDog = species === 'SUPIKOIRA';
+  let seekingDen = false;
 
-  if (hare.isWounded && hare.isCollapsed) {
-    hare.behavior = 'PIILOSSA';
+  if (hare.behavior === 'LUOLASSA' || (hare.isWounded && hare.isCollapsed)) {
+    hare.behavior = hare.behavior === 'LUOLASSA' ? 'LUOLASSA' : 'PIILOSSA';
     hare.speedMs = 0;
     return;
   }
@@ -273,17 +375,31 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
   }
 
   if (!isNightPhase) {
+    if (hare.behavior === 'SEISONNASSA') {
+      // Supikoira pysyy seisontahaukussa niin kauan kuin uhka on lähistöllä; muuten hiipii pois
+      if (perceivedThreat && closestPerceivedDist < 65) {
+        hare.speedMs = 0;
+      } else if (timeSec - hare.lastThreatTimeSec > 120) {
+        hare.behavior = 'MAKUULLA';
+        hare.bayedByDog = false;
+      }
+      hare.speedMs = 0;
+      return;
+    }
+
     if (hare.behavior === 'MAKUULLA') {
-      // Jänis voi päästää koiran/metsästäjän hyvinkin lähelle suojassa ennen liikkeellelähtöä
-      const flushDist = 26 + (1 - hare.profile.boldness) * 32 + (perceivedThreat?.isBarking ? 25 : 0);
+      // Jänis tai peto voi päästää koiran/metsästäjän hyvinkin lähelle suojassa ennen liikkeellelähtöä
+      const flushDist = isRaccoonDog
+        ? 16
+        : 26 + (1 - hare.profile.boldness) * 32 + (perceivedThreat?.isBarking ? 25 : 0);
       if (perceivedThreat && closestPerceivedDist < flushDist) {
         flushHare(hare, map, rng, perceivedThreat.pos, timeSec, weather.snowDepthCm);
         onEvent?.('JANIS', `${hare.profile.nameFi} karkottui makuulta (${Math.round(closestPerceivedDist)} m päästä).`, true);
-      } else if (perceivedThreat && closestPerceivedDist < 120) {
+      } else if (perceivedThreat && closestPerceivedDist < (isRaccoonDog ? 45 : 120)) {
         hare.behavior = 'VAROVAINEN';
       }
     } else if (hare.behavior === 'VAROVAINEN') {
-      const flushDist = 34 + (1 - hare.profile.boldness) * 38;
+      const flushDist = isRaccoonDog ? 20 : 34 + (1 - hare.profile.boldness) * 38;
       if (perceivedThreat && closestPerceivedDist < flushDist) {
         flushHare(hare, map, rng, perceivedThreat.pos, timeSec, weather.snowDepthCm);
         onEvent?.('JANIS', `${hare.profile.nameFi} lähti liikkeelle tiheiköstä.`, true);
@@ -345,11 +461,48 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
         }
       }
     } else if (hare.behavior === 'PAKO_AJO') {
+      // Kettu: pitkän ajon tai haavoittumisen jälkeen pyrkii pesäluolaan, louhikkoon tai ladon alle
+      if (isFox && hare.profile.denSpots && hare.profile.denSpots.length > 0) {
+        const driveAge = timeSec - (hare.driveStartedSec ?? hare.lastFlushTimeSec);
+        const wantsDen =
+          (driveAge >= 480 && (hare.stress > 0.64 || hare.energy < 0.45)) ||
+          (hare.isWounded && driveAge >= 90);
+        if (wantsDen) {
+          let nearestDen = hare.profile.denSpots[0];
+          let minDenDist = Math.hypot(nearestDen.x - hare.pos.x, nearestDen.y - hare.pos.y);
+          for (const dPos of hare.profile.denSpots) {
+            const dd = Math.hypot(dPos.x - hare.pos.x, dPos.y - hare.pos.y);
+            if (dd < minDenDist) {
+              minDenDist = dd;
+              nearestDen = dPos;
+            }
+          }
+          if (minDenDist <= 20) {
+            hare.behavior = 'LUOLASSA';
+            hare.speedMs = 0;
+            hare.wentToDenAtSec = timeSec;
+            onEvent?.('JANIS', `${hare.profile.nameFi} pujahti suojaan luolaan / louhikkoon.`, true);
+            return;
+          }
+          hare.targetPos = { ...nearestDen };
+          seekingDen = true;
+        }
+      }
+
+      // Supikoira: ei pakene pitkään; jos metsästäjä tulee aivan lähelle ilman koiraa tai pitkä pako väsyttää, pysähtyy tiheikköön/seisontaan
+      if (isRaccoonDog && timeSec - hare.lastFlushTimeSec >= 35 && props.coverValue >= 0.52 && closestPerceivedDist < 24) {
+        hare.behavior = 'SEISONNASSA';
+        hare.speedMs = 0;
+        return;
+      }
+
       // Harkitse paluuperää vasta, kun jänis on juossut selvästi karkuun piilosta/edellisestä tempusta ja koira on takana etäällä
       const distToThreat = hare.lastThreatPos ? Math.hypot(hare.pos.x - hare.lastThreatPos.x, hare.pos.y - hare.lastThreatPos.y) : 300;
       const runAfterFlushSec = timeSec - hare.lastFlushTimeSec;
       const runAfterBacktrackSec = timeSec - hare.lastBacktrackTimeSec;
       const canBacktrack =
+        !isFox &&
+        !isRaccoonDog &&
         !hare.isWounded &&
         runAfterFlushSec >= 24 &&
         runAfterBacktrackSec >= 38 &&
@@ -397,6 +550,8 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
         onEvent?.('JANIS', `${hare.profile.nameFi} (haavakko) lyyhistyi tiheikköön.`, true);
         return;
       } else if (
+        !isFox &&
+        !isRaccoonDog &&
         distToThreat > (hare.isWounded ? 130 : 210) &&
         props.coverValue >= (hare.isWounded ? 0.55 : 0.65) &&
         timeSec - hare.lastThreatTimeSec > (hare.isWounded ? 14 : 30) &&
@@ -411,20 +566,32 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
     }
   }
 
-  // 3. Liikkumisnopeus ja suunta (rusakolla ei ole lumikenkäräpylää -> uppoaa umpihankeen selvästi)
+  // 3. Liikkumisnopeus ja suunta
   const isPackedSurface = curTerrain === 'METSATIE' || curTerrain === 'PELTOTIE' || curTerrain === 'POLKU';
   let snowSpeedMult = 1.0;
   if (weather.snowDepthCm > 0 && !isPackedSurface) {
-    snowSpeedMult = isEuropean
-      ? Math.max(0.56, 1.0 - weather.snowDepthCm * 0.025)
-      : Math.max(0.88, 1.0 - weather.snowDepthCm * 0.005);
+    if (isEuropean) {
+      snowSpeedMult = Math.max(0.56, 1.0 - weather.snowDepthCm * 0.025);
+    } else if (isRaccoonDog) {
+      snowSpeedMult = Math.max(0.50, 1.0 - weather.snowDepthCm * 0.032);
+    } else if (isFox) {
+      snowSpeedMult = Math.max(0.76, 1.0 - weather.snowDepthCm * 0.01);
+    } else {
+      snowSpeedMult = Math.max(0.88, 1.0 - weather.snowDepthCm * 0.005);
+    }
   }
-  const speciesFlatSpeedBonus = isEuropean && weather.snowDepthCm < 2 ? 1.06 : 1.0;
+  const speciesFlatSpeedBonus =
+    isEuropean && weather.snowDepthCm < 2 ? 1.06 : isFox ? 1.08 : 1.0;
 
   let desiredSpeed = 0;
   let moveDir = { x: Math.cos(hare.heading), y: Math.sin(hare.heading) };
 
-  if (hare.behavior === 'MAKUULLA' || hare.behavior === 'VAROVAINEN' || hare.behavior === 'PIILOSSA') {
+  if (
+    hare.behavior === 'MAKUULLA' ||
+    hare.behavior === 'VAROVAINEN' ||
+    hare.behavior === 'PIILOSSA' ||
+    hare.behavior === 'SEISONNASSA'
+  ) {
     desiredSpeed = 0;
     hare.energy = Math.min(1, hare.energy + dtSec * 0.008);
   } else if (hare.behavior === 'YOLIKE') {
@@ -433,11 +600,13 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
       desiredSpeed = 0;
     } else {
       // Ruokaile ja liikuskele verkkaisesti
-      desiredSpeed = rng.range(1.1, 2.4) * props.hareSpeedMult * snowSpeedMult;
+      const nightMin = isFox ? 1.5 : isRaccoonDog ? 0.75 : 1.1;
+      const nightMax = isFox ? 3.1 : isRaccoonDog ? 1.45 : 2.4;
+      desiredSpeed = rng.range(nightMin, nightMax) * props.hareSpeedMult * snowSpeedMult;
       const distTarget = Math.hypot(hare.targetPos.x - hare.pos.x, hare.targetPos.y - hare.pos.y);
       if (distTarget < 25) {
-        if (rng.next() < 0.45) {
-          hare.pauseRemainingSec = rng.range(18, 70);
+        if (rng.next() < (isFox ? 0.25 : 0.45)) {
+          hare.pauseRemainingSec = rng.range(18, isRaccoonDog ? 90 : 65);
         }
         if (timeSec >= sunriseSec - 40 * 60) {
           hare.targetPos = rng.pick(hare.profile.beddingSpots);
@@ -446,27 +615,39 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
           hare.targetPos = rng.pick(pool);
         }
       }
-      moveDir = steerWithMeander(hare.pos, hare.targetPos, hare.heading, rng, isEuropean ? 0.24 : 0.35);
+      moveDir = steerWithMeander(
+        hare.pos,
+        hare.targetPos,
+        hare.heading,
+        rng,
+        isFox ? 0.16 : isEuropean ? 0.24 : 0.35
+      );
     }
   } else if (hare.behavior === 'PALUUPERA') {
     desiredSpeed = 5.2 * props.hareSpeedMult * snowSpeedMult;
     moveDir = hare.backtrackDir;
   } else if (hare.behavior === 'PAKO_AJO') {
-    // Säätelee vauhtia uhan läheisyyden mukaan: karkotuksessa nopea pyrähdys, etumatkalla rauhallinen laukka
     const threatDist = perceivedThreat ? closestPerceivedDist : 280;
     const urgency = Math.max(0, Math.min(1.0, 1.15 - threatDist / 260));
-    const baseRun = 2.0 + Math.pow(urgency, 1.45) * 6.2; // ~2.0 - 8.2 m/s (7-30 km/h)
+    let baseRun: number;
+    if (isRaccoonDog) {
+      baseRun = 1.5 + Math.pow(urgency, 1.1) * 1.9; // Supikoira: hidas, koira saavuttaa nopeasti
+    } else if (isFox) {
+      baseRun = 3.1 + Math.pow(urgency, 1.35) * 6.4; // Kettu: nopea ja pitkäaskelinen pako
+    } else {
+      baseRun = 2.0 + Math.pow(urgency, 1.45) * 6.2; // Jänis: ~2.0 - 8.2 m/s
+    }
     desiredSpeed = baseRun * props.hareSpeedMult * snowSpeedMult * speciesFlatSpeedBonus * (0.78 + 0.22 * hare.energy);
-    const snowFatigue = isEuropean && weather.snowDepthCm > 0 && !isPackedSurface ? 1.35 : 1.0;
+    const snowFatigue = isEuropean && weather.snowDepthCm > 0 && !isPackedSurface ? 1.35 : isFox ? 0.72 : 1.0;
     hare.energy = Math.max(0.2, hare.energy - dtSec * 0.0018 * urgency * snowFatigue);
 
-    const targetingRoad = map.findNearestRoadPoint(hare.targetPos, 18, isEuropean) !== null;
-    const arrivalDist = targetingRoad ? 12 : 35;
+    const targetingRoad = !isRaccoonDog && map.findNearestRoadPoint(hare.targetPos, 18, isEuropean || isFox) !== null;
+    const arrivalDist = targetingRoad ? 12 : isFox ? 45 : 35;
     const distTarget = Math.hypot(hare.targetPos.x - hare.pos.x, hare.targetPos.y - hare.pos.y);
-    if (distTarget < arrivalDist || (perceivedThreat && closestPerceivedDist < 70)) {
+    if (!seekingDen && (distTarget < arrivalDist || (perceivedThreat && closestPerceivedDist < 70))) {
       pickEvasiveTarget(hare, map, rng, hare.lastThreatPos ?? hare.pos, hare.isWounded, weather.snowDepthCm);
     }
-    const baseWobble = isPackedSurface ? 0.025 : isEuropean ? 0.07 : 0.14;
+    const baseWobble = seekingDen ? 0.02 : isPackedSurface ? 0.025 : isFox ? 0.04 : isEuropean ? 0.07 : 0.14;
     moveDir = steerWithMeander(hare.pos, hare.targetPos, hare.heading, rng, baseWobble);
   }
 
@@ -490,6 +671,7 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
       hare.trailRecordTimer = 0;
       const terrain = map.getTerrainAt(hare.pos.x, hare.pos.y);
       const isFlight = hare.behavior === 'PAKO_AJO' || hare.behavior === 'PALUUPERA';
+      const speciesMult = isFox ? 1.15 : isRaccoonDog ? 1.25 : 1.0;
       scent.addNode(
         hare.profile.id,
         hare.pos.x,
@@ -500,8 +682,8 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
         Math.cos(hare.heading),
         Math.sin(hare.heading),
         hare.behavior === 'PALUUPERA',
-        hare.isWounded ? 1.55 : 1.0,
-        hare.profile.species ?? 'METSAJANIS'
+        (hare.isWounded ? 1.55 : 1.0) * speciesMult,
+        species
       );
 
       // Tallenna polkuhistoriaa kehittäjätilaa ja jälkianalyysiä varten
@@ -533,6 +715,9 @@ function flushHare(
   timeSec: number,
   snowDepthCm = 0
 ): void {
+  if (!hare.driveStartedSec) {
+    hare.driveStartedSec = timeSec;
+  }
   hare.behavior = 'PAKO_AJO';
   hare.lastFlushTimeSec = timeSec;
   hare.stress = Math.max(hare.stress, 0.74);
@@ -548,8 +733,11 @@ function pickEvasiveTarget(
   preferCover = false,
   snowDepthCm = 0
 ): void {
-  // Jänis valitsee pakosuunnan pois uhasta; rusakko on vähemmän reviirisidonnainen ja hakeutuu etenkin lumella teille/poluille
-  const isEuropean = hare.profile.species === 'RUSAKKO';
+  // Lajiomainen pakosuunnan valinta
+  const species = hare.profile.species ?? 'METSAJANIS';
+  const isEuropean = species === 'RUSAKKO';
+  const isFox = species === 'KETTU';
+  const isRaccoonDog = species === 'SUPIKOIRA';
   const toThreatX = threatPos.x - hare.pos.x;
   const toThreatY = threatPos.y - hare.pos.y;
   const distToThreat = Math.hypot(toThreatX, toThreatY) || 1;
@@ -566,14 +754,14 @@ function pickEvasiveTarget(
     return (dx / d) * threatUx + (dy / d) * threatUy > maxDot;
   };
 
-  // Jos kaukana kotoa, metsäjänis kääntyy herkästi takaisin kotilohkolleen; rusakko harvemmin
-  const homeReturnMult = isEuropean ? 1.3 : 1.15;
-  const homeReturnProb = isEuropean ? 0.34 : 0.75;
-  if (distFromHome > hare.profile.homeRadius * homeReturnMult && rng.next() < homeReturnProb) {
+  // Jos kaukana kotoa, metsäjänis kääntyy herkästi takaisin kotilohkolleen; rusakko harvemmin ja kettu tuskin lainkaan
+  const homeReturnMult = isFox ? 1.55 : isEuropean ? 1.3 : 1.15;
+  const homeReturnProb = isFox ? 0.14 : isEuropean ? 0.34 : 0.75;
+  if (!isRaccoonDog && distFromHome > hare.profile.homeRadius * homeReturnMult && rng.next() < homeReturnProb) {
     const homeAngle = Math.atan2(hare.profile.homeCenter.y - hare.pos.y, hare.profile.homeCenter.x - hare.pos.x);
     const arcPlus = homeAngle + 0.65;
     const arcMinus = homeAngle - 0.65;
-    const d = rng.range(isEuropean ? 180 : 140, isEuropean ? 300 : 260);
+    const d = rng.range(isFox ? 240 : isEuropean ? 180 : 140, isFox ? 380 : isEuropean ? 300 : 260);
     const ptPlus = map.clampToWorld({ x: hare.pos.x + Math.cos(arcPlus) * d, y: hare.pos.y + Math.sin(arcPlus) * d }, 65);
     const ptMinus = map.clampToWorld({ x: hare.pos.x + Math.cos(arcMinus) * d, y: hare.pos.y + Math.sin(arcMinus) * d }, 65);
     const dThreatPlus = Math.hypot(ptPlus.x - threatPos.x, ptPlus.y - threatPos.y);
@@ -585,37 +773,42 @@ function pickEvasiveTarget(
     }
   }
 
-  // Tie- ja polkukäyttö: rusakolla lumikelillä erittäin voimakas taipumus juosta teitä ja polkuja pitkin
+  // Tie- ja polkukäyttö: rusakolla lumikelillä erittäin voimakas taipumus juosta teitä; kettu käyttää niitä siirtymiin
   const curTerrain = map.getTerrainAt(hare.pos.x, hare.pos.y);
   const isOnRoad =
-    curTerrain === 'METSATIE' ||
-    curTerrain === 'PELTOTIE' ||
-    (isEuropean && curTerrain === 'POLKU') ||
-    map.hasTerrainNearby(hare.pos, 'METSATIE', 14) ||
-    map.hasTerrainNearby(hare.pos, 'PELTOTIE', 14) ||
-    (isEuropean && map.hasTerrainNearby(hare.pos, 'POLKU', 14));
-  const stayOnRoadProb = isEuropean ? (snowDepthCm >= 2 ? 0.88 : 0.72) : 0.68;
-  if (!preferCover && isOnRoad && rng.next() < stayOnRoadProb) {
+    !isRaccoonDog &&
+    (curTerrain === 'METSATIE' ||
+      curTerrain === 'PELTOTIE' ||
+      ((isEuropean || isFox) && curTerrain === 'POLKU') ||
+      map.hasTerrainNearby(hare.pos, 'METSATIE', 14) ||
+      map.hasTerrainNearby(hare.pos, 'PELTOTIE', 14) ||
+      ((isEuropean || isFox) && map.hasTerrainNearby(hare.pos, 'POLKU', 14)));
+  const stayOnRoadProb = isEuropean ? (snowDepthCm >= 2 ? 0.88 : 0.72) : isFox ? 0.54 : 0.68;
+  if (!preferCover && !isRaccoonDog && isOnRoad && rng.next() < stayOnRoadProb) {
     const alongRoad = map.findRoadRunPoint(
       hare.pos,
       threatPos,
       1,
-      isEuropean ? 3 : 2,
-      isEuropean
+      isEuropean || isFox ? 3 : 2,
+      isEuropean || isFox
     );
     if (alongRoad && !headsIntoCloseThreat(alongRoad, 0.4)) {
       hare.targetPos = alongRoad;
       return;
     }
   }
-  const seekRoadProb = isEuropean
+  const seekRoadProb = isRaccoonDog
+    ? 0
+    : isEuropean
     ? Math.min(0.84, hare.profile.roadAffinity * (snowDepthCm >= 2 ? 0.96 : 0.56))
+    : isFox
+    ? hare.profile.roadAffinity * 0.35
     : hare.profile.roadAffinity * 0.36;
   if (!preferCover && !isOnRoad && rng.next() < seekRoadProb) {
     const roadPt = map.findNearestRoadPoint(
       hare.pos,
-      isEuropean ? 520 : 340,
-      isEuropean,
+      isEuropean ? 520 : 380,
+      isEuropean || isFox,
       (p) => !headsIntoCloseThreat(p, 0.3)
     );
     if (roadPt) {
@@ -624,22 +817,27 @@ function pickEvasiveTarget(
     }
   }
 
-  // Paineen alla alueen vaihto: rusakolla kynnys siirtyä toissijaiselle alueelle on selvästi matalampi
-  const shiftStressThreshold = isEuropean ? 0.68 : 0.88;
-  const shiftProb = isEuropean ? 0.28 : 0.16;
-  if (hare.stress > shiftStressThreshold && rng.next() < shiftProb && !headsIntoCloseThreat(hare.profile.secondaryCenter, 0.25)) {
+  // Paineen alla alueen vaihto
+  const shiftStressThreshold = isFox ? 0.55 : isEuropean ? 0.68 : 0.88;
+  const shiftProb = isFox ? 0.34 : isEuropean ? 0.28 : 0.16;
+  if (!isRaccoonDog && hare.stress > shiftStressThreshold && rng.next() < shiftProb && !headsIntoCloseThreat(hare.profile.secondaryCenter, 0.25)) {
     hare.targetPos = { ...hare.profile.secondaryCenter };
     return;
   }
 
-  // Muutoin valitse paras piste pois uhasta (rusakko juoksee pidempiä, suoraviivaisempia osuuksia)
+  // Muutoin valitse paras piste pois uhasta (kettu juoksee pitkälle ja suoraviivaisesti)
   let bestCandidate: Vec2 | null = null;
   let bestScore = -Infinity;
 
+  const headX = Math.cos(hare.heading);
+  const headY = Math.sin(hare.heading);
+
   for (let i = 0; i < 8; i++) {
-    const spread = isEuropean ? 1.05 : 1.35;
+    const spread = isFox ? 0.68 : isEuropean ? 1.05 : isRaccoonDog ? 1.15 : 1.35;
     const candidateAngle = awayAngle + rng.range(-spread, spread);
-    const dist = rng.range(isEuropean ? 155 : 110, isEuropean ? 310 : 240);
+    const minDist = isRaccoonDog ? 55 : isFox ? 240 : isEuropean ? 155 : 110;
+    const maxDist = isRaccoonDog ? 115 : isFox ? 410 : isEuropean ? 310 : 240;
+    const dist = rng.range(minDist, maxDist);
     const cand = map.clampToWorld({
       x: hare.pos.x + Math.cos(candidateAngle) * dist,
       y: hare.pos.y + Math.sin(candidateAngle) * dist,
@@ -647,7 +845,9 @@ function pickEvasiveTarget(
     const candTerrain = map.getTerrainAt(cand.x, cand.y);
     const props = map.getPropertiesAt(cand.x, cand.y);
     const homeDist = Math.hypot(cand.x - hare.profile.homeCenter.x, cand.y - hare.profile.homeCenter.y);
-    const homeBias = isEuropean
+    const homeBias = isFox
+      ? 0
+      : isEuropean
       ? homeDist < hare.profile.homeRadius
         ? 0.16
         : -0.05
@@ -659,12 +859,25 @@ function pickEvasiveTarget(
     const cdx = cand.x - hare.pos.x;
     const cdy = cand.y - hare.pos.y;
     const cd = Math.hypot(cdx, cdy) || 1;
-    const threatAlign = (cdx / cd) * threatUx + (cdy / cd) * threatUy;
+    const dirUx = cdx / cd;
+    const dirUy = cdy / cd;
+    const threatAlign = dirUx * threatUx + dirUy * threatUy;
     const threatPenalty = distToThreat < 220 && threatAlign > 0.15 ? threatAlign * 1.4 : 0;
+    const momentumBonus = isFox ? (dirUx * headX + dirUy * headY) * 0.65 : 0;
 
     // Luontaiset maastourat ja lajiominaiset suojapaikat
     let corridorBonus = 0;
-    if (isEuropean) {
+    if (isRaccoonDog) {
+      if (candTerrain === 'KUUSIKKO' || candTerrain === 'TAIMIKKO' || candTerrain === 'OJA') {
+        corridorBonus += 0.65;
+      }
+    } else if (isFox) {
+      if (candTerrain === 'HAKKUU' || candTerrain === 'PELTO' || candTerrain === 'PELTOTIE' || candTerrain === 'METSATIE') {
+        corridorBonus += 0.28;
+      } else if (candTerrain === 'OJA' || map.hasTerrainNearby(cand, 'OJA', 35)) {
+        corridorBonus += 0.22;
+      }
+    } else if (isEuropean) {
       if (candTerrain === 'METSATIE' || candTerrain === 'PELTOTIE' || candTerrain === 'POLKU') {
         corridorBonus += snowDepthCm >= 2 ? 0.95 : 0.42;
       } else if (candTerrain === 'PELTO') {
@@ -688,8 +901,9 @@ function pickEvasiveTarget(
       }
     }
 
-    const coverWeight = isEuropean && !preferCover ? 0.55 : preferCover ? 1.8 : 1.0;
-    const score = props.coverValue * coverWeight + homeBias + corridorBonus - threatPenalty + rng.range(0, 0.24);
+    const coverWeight = isFox ? 0.35 : isEuropean && !preferCover ? 0.55 : preferCover ? 1.8 : 1.0;
+    const score =
+      props.coverValue * coverWeight + homeBias + corridorBonus + momentumBonus - threatPenalty + rng.range(0, 0.24);
     if (score > bestScore) {
       bestScore = score;
       bestCandidate = cand;
@@ -697,8 +911,8 @@ function pickEvasiveTarget(
   }
 
   hare.targetPos = bestCandidate ?? map.clampToWorld({
-    x: hare.pos.x + Math.cos(awayAngle) * (isEuropean ? 220 : 160),
-    y: hare.pos.y + Math.sin(awayAngle) * (isEuropean ? 220 : 160),
+    x: hare.pos.x + Math.cos(awayAngle) * (isFox ? 300 : isEuropean ? 220 : 160),
+    y: hare.pos.y + Math.sin(awayAngle) * (isFox ? 300 : isEuropean ? 220 : 160),
   }, 65);
 }
 

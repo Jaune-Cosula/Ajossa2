@@ -83,6 +83,7 @@ interface SavedSession {
   lastDayImprovements?: string[];
   lastDayTooShort?: boolean;
   isTestScenario?: boolean;
+  devModeUsedInHunt?: boolean;
   camera: CameraState;
   engineSnapshot: EngineSnapshot;
 }
@@ -107,6 +108,7 @@ export default function App() {
   const [dayImprovementsFi, setDayImprovementsFi] = useState<string[]>([]);
   const [dayTooShortForProgression, setDayTooShortForProgression] = useState(false);
   const [isTestScenario, setIsTestScenario] = useState(false);
+  const [devModeUsedInHunt, setDevModeUsedInHunt] = useState(false);
 
   // Pelinäkymän tilat
   const [speed, setSpeed] = useState<TimeSpeedOption>(1);
@@ -153,6 +155,8 @@ export default function App() {
   dayTooShortRef.current = dayTooShortForProgression;
   const isTestScenarioRef = useRef<boolean>(isTestScenario);
   isTestScenarioRef.current = isTestScenario;
+  const devModeUsedInHuntRef = useRef<boolean>(devModeUsedInHunt);
+  devModeUsedInHuntRef.current = devModeUsedInHunt;
 
   const speedRef = useRef<TimeSpeedOption>(speed);
   speedRef.current = speed;
@@ -237,7 +241,11 @@ export default function App() {
         return;
       }
 
-      const result = recordHuntDayForKennelDog(targetDog, eng.getDaySummary());
+      const isUnofficial = devModeUsedInHuntRef.current || devModeRef.current;
+      devModeUsedInHuntRef.current = isUnofficial;
+      setDevModeUsedInHunt(isUnofficial);
+
+      const result = recordHuntDayForKennelDog(targetDog, eng.getDaySummary(), { isUnofficial });
       const nextKennel: KennelState = {
         ...curKennel,
         dogs: curKennel.dogs.map((d) => (d.id === targetDog.id ? result.updatedDog : d)),
@@ -268,6 +276,7 @@ export default function App() {
         lastDayImprovements: dayImprovementsRef.current,
         lastDayTooShort: dayTooShortRef.current,
         isTestScenario: isTestScenarioRef.current,
+        devModeUsedInHunt: devModeUsedInHuntRef.current,
         camera: { ...cameraRef.current },
         engineSnapshot: engine.exportSnapshot(),
       };
@@ -378,6 +387,9 @@ export default function App() {
           const restoredScenario = Boolean(parsed.isTestScenario);
           isTestScenarioRef.current = restoredScenario;
           setIsTestScenario(restoredScenario);
+          const restoredDevUsed = Boolean(parsed.devModeUsedInHunt || parsed.devMode);
+          devModeUsedInHuntRef.current = restoredDevUsed;
+          setDevModeUsedInHunt(restoredDevUsed);
 
           setHasActiveHunt(true);
           setShowStartModal(false);
@@ -654,6 +666,9 @@ export default function App() {
     setDayImprovementsFi([]);
     dayTooShortRef.current = false;
     setDayTooShortForProgression(false);
+    const devAtStart = devModeRef.current;
+    devModeUsedInHuntRef.current = devAtStart;
+    setDevModeUsedInHunt(devAtStart);
 
     createNewEngine(seed, selectedWeather, params, selectedKennelDog.traits, selectedMapId);
     hasActiveHuntRef.current = true;
@@ -762,6 +777,10 @@ export default function App() {
 
   const trueDogDistM = engine && dog && hunter ? Math.hypot(dog.pos.x - hunter.pos.x, dog.pos.y - hunter.pos.y) : 0;
   const canLeash = dog ? dog.mode !== 'KYTKETTYNA' && trueDogDistM <= 28 : false;
+  const bayedSupi =
+    !replayMode && !engine?.isDayEnded && !engine?.activeEncounter
+      ? engine?.getBayedRaccoonDogForHunter() ?? null
+      : null;
 
   const publicLogs = engine ? engine.logs.filter((l) => !l.devOnly).slice(0, 20) : [];
 
@@ -858,7 +877,13 @@ export default function App() {
             onClick={() => {
               const next = !devMode;
               setDevMode(next);
+              devModeRef.current = next;
+              if (next) {
+                devModeUsedInHuntRef.current = true;
+                setDevModeUsedInHunt(true);
+              }
               setRightTab(next ? 'KEHITYS' : 'TUTKA');
+              saveSession();
             }}
             className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
               devMode
@@ -966,7 +991,54 @@ export default function App() {
             />
           )}
 
-          {!engine?.activeEncounter && lastShotBanner && !replayMode && (
+          {bayedSupi && engine && hunter && (
+            <div className="absolute left-1/2 top-4 z-20 w-[min(92vw,396px)] -translate-x-1/2 rounded-xl border border-[#D97706]/55 bg-[#FFFBEB]/96 p-4 shadow-lg backdrop-blur-xs">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-display text-sm font-bold text-[#78350F]">
+                  {t.bayedBannerTitle}
+                </h3>
+                <span className="rounded bg-[#FEF3C7] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#92400E]">
+                  {Math.round(Math.hypot(bayedSupi.pos.x - hunter.pos.x, bayedSupi.pos.y - hunter.pos.y))} m
+                </span>
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-[#78350F]">
+                {t.bayedBannerDesc(
+                  dog?.traits.name ?? 'Reki',
+                  Math.round(Math.hypot(bayedSupi.pos.x - hunter.pos.x, bayedSupi.pos.y - hunter.pos.y))
+                )}
+              </p>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundRef.current?.init();
+                    const rec = engine.dispatchRaccoonDog(bayedSupi.profile.id);
+                    if (rec) {
+                      setLastShotBanner(rec);
+                    }
+                    setTick((tick) => tick + 1);
+                    saveSession();
+                  }}
+                  className="rounded-lg bg-[#B45309] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#92400E] whitespace-nowrap"
+                >
+                  {t.dispatchRaccoonDogBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    engine.recallDog();
+                    setTick((tick) => tick + 1);
+                    saveSession();
+                  }}
+                  className="rounded-lg border border-[#D97706]/40 bg-white px-3 py-2 text-xs font-semibold text-[#78350F] transition-colors hover:bg-[#FEF3C7] whitespace-nowrap"
+                >
+                  {t.recallDogBtn}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!engine?.activeEncounter && !bayedSupi && lastShotBanner && !replayMode && (
             <div
               className={`absolute left-1/2 top-4 z-20 flex w-[min(92vw,390px)] -translate-x-1/2 items-start justify-between gap-3 rounded-lg border px-4 py-2.5 text-xs shadow-md ${
                 lastShotBanner.outcome === 'KAATO'
@@ -1078,9 +1150,16 @@ export default function App() {
                     <h2 className="font-display text-sm font-bold text-[#1A201C]">
                       {t.dogRadarTitle(dog?.traits.name ?? 'Reki')}
                     </h2>
-                    <span className="text-xs font-medium text-[#4C5850]">
-                      {dog?.mode === 'KYTKETTYNA' ? t.dogLeashed : t.dogLoose}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {dog?.mode === 'SEISONTAHAUKKU' && (
+                        <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-bold text-[#B45309]">
+                          {t.bayedAlertBadge}
+                        </span>
+                      )}
+                      <span className="text-xs font-medium text-[#4C5850]">
+                        {dog?.mode === 'KYTKETTYNA' ? t.dogLeashed : t.dogLoose}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5 border-t border-[#ECEFE9] pt-3 text-xs">
@@ -1436,6 +1515,7 @@ export default function App() {
           improvementsFi={dayImprovementsFi}
           tooShortForProgression={dayTooShortForProgression}
           isTestScenario={isTestScenario}
+          isUnofficial={devModeUsedInHunt}
           onInspectRoutes={() => {
             setShowSummaryModal(false);
             setReplayMode(true);

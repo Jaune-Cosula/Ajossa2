@@ -86,9 +86,11 @@ export type HareBehaviorState =
   | 'VAROVAINEN'      // Kuulostelee / valpastunut makuulla
   | 'PAKO_AJO'        // Aktiivinen pako koiran edellä
   | 'PALUUPERA'       // Palaa omia jälkiään ja tekee sivuloikan
-  | 'PIILOSSA';       // Pysähtynyt tiheikköön kuuntelemaan ajon jäädessä jälkeen
+  | 'PIILOSSA'        // Pysähtynyt tiheikköön kuuntelemaan ajon jäädessä jälkeen
+  | 'SEISONNASSA'     // Supikoira pysähtynyt koiran seisontahaukkuun
+  | 'LUOLASSA';       // Kettu paennut pesäluolaan, louhikkoon tai ladon alle
 
-export type HareSpecies = 'METSAJANIS' | 'RUSAKKO';
+export type HareSpecies = 'METSAJANIS' | 'RUSAKKO' | 'KETTU' | 'SUPIKOIRA';
 
 export interface HareProfile {
   id: string;
@@ -103,6 +105,7 @@ export interface HareProfile {
   secondaryCenter: Vec2;
   feedingSpots: Vec2[];
   beddingSpots: Vec2[];
+  denSpots?: Vec2[];
 }
 
 export interface HareState {
@@ -134,10 +137,13 @@ export interface HareState {
   isHarvested: boolean;
   harvestedAtSec?: number;
   dogVerifiedHarvest: boolean;
+  driveStartedSec?: number;
+  bayedByDog?: boolean;
+  wentToDenAtSec?: number;
 }
 
 /**
- * Koiran kaikki 9 toimintatilaa.
+ * Koiran toimintatilat.
  */
 export type DogStateMode =
   | 'KYTKETTYNA'
@@ -148,7 +154,8 @@ export type DogStateMode =
   | 'HUKKA'
   | 'HUKKATYOSKENTELY'
   | 'HAUN_JATKAMINEN'
-  | 'PALUU';
+  | 'PALUU'
+  | 'SEISONTAHAUKKU';
 
 export type DogBreedId = 'suomenajokoira' | 'venajanajokoira' | 'beagle' | 'mayrakoira';
 
@@ -178,6 +185,7 @@ export interface DogTraits {
   tottelevaisuus: number;     // 0..1 (vastaako kutsuun ajon tai haun aikana)
   yhteydenpito: number;       // 0..1 (käykö tarkistamassa ohjaajan haun aikana)
   kestavyys: number;          // 0..1 (fyysinen kunto ja väsymyksen vastustuskyky)
+  petoverisyys?: number;      // 0..1 (halu työskennellä supikoiralle ja vaihtaa ketun jäljelle)
 }
 
 export interface DogPerceivedScent {
@@ -229,6 +237,8 @@ export interface DogState {
   gpsSpeedMs: number;
   gpsTrack: { x: number; y: number; timeSec: number; barkRate: number }[];
   gpsBarksInInterval: number;
+  bayedAnimalId?: string | null;
+  bayStartTimeSec?: number;
 }
 
 export interface HunterState {
@@ -354,6 +364,8 @@ export interface DaySummary {
   harvestedCount: number;
   mountainHaresHarvested?: number;
   europeanHaresHarvested?: number;
+  foxesHarvested?: number;
+  raccoonDogsDispatched?: number;
   dogFinalFatigue: number;
   totalBarks: number;
 }
@@ -383,8 +395,11 @@ export interface HuntLogEntry {
   harvestedCount: number;
   cleanKillsCount: number;
   woundedCount: number;
+  foxesHarvested?: number;
+  raccoonDogsDispatched?: number;
   totalBarks: number;
   improvementsFi: string[];
+  isUnofficial?: boolean;
 }
 
 export interface KennelDog {

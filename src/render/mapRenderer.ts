@@ -397,13 +397,24 @@ export class MapRenderer {
       // Koiran viimeisin GPS-piste
       const gp = worldToScreen(engine.dog.gpsPos.x, engine.dog.gpsPos.y);
       const pingAge = engine.timeSec - engine.dog.gpsLastPingSec;
-      ctx.strokeStyle = 'rgba(220, 38, 38, 0.35)';
+      const isBaying = engine.dog.mode === 'SEISONTAHAUKKU';
+      if (isBaying) {
+        ctx.save();
+        ctx.strokeStyle = '#D97706';
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.arc(gp.x, gp.y, 17, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.strokeStyle = isBaying ? 'rgba(217, 119, 6, 0.55)' : 'rgba(220, 38, 38, 0.35)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.arc(gp.x, gp.y, 13, 0, Math.PI * 2);
       ctx.stroke();
 
-      ctx.fillStyle = '#DC2626';
+      ctx.fillStyle = isBaying ? '#D97706' : '#DC2626';
       ctx.strokeStyle = '#FFFFFF';
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -411,10 +422,13 @@ export class MapRenderer {
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#7F1D1D';
+      ctx.fillStyle = isBaying ? '#92400E' : '#7F1D1D';
       ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText(`${engine.dog.traits.name} (GPS ${Math.round(pingAge)}s)`, gp.x + 10, gp.y - 4);
+      const gpsLabel = isBaying
+        ? `${engine.dog.traits.name} · ${lang === 'en' ? 'BAYING!' : 'SEISONTAHAUKKU!'}`
+        : `${engine.dog.traits.name} (GPS ${Math.round(pingAge)}s)`;
+      ctx.fillText(gpsLabel, gp.x + 10, gp.y - 4);
     }
 
     // 7. Normaalissa pelissä näytä jänis VAIN jos pelaaja näkee sen (tai käynnissä oleva ampumatilanne)!
@@ -424,38 +438,79 @@ export class MapRenderer {
       const drawLiveHare = (h: (typeof engine.hares)[number], isEncounterTarget: boolean) => {
         if (shownIds.has(h.profile.id)) return;
         shownIds.add(h.profile.id);
-        const isEuropean = h.profile.species === 'RUSAKKO';
+        const sp = h.profile.species ?? 'METSAJANIS';
+        const isEuropean = sp === 'RUSAKKO';
+        const isFox = sp === 'KETTU';
+        const isRaccoonDog = sp === 'SUPIKOIRA';
         const hp = worldToScreen(h.pos.x, h.pos.y);
-        if (isEncounterTarget) {
-          ctx.strokeStyle = '#B45309';
+        if (isEncounterTarget || h.behavior === 'SEISONNASSA') {
+          ctx.strokeStyle = isRaccoonDog ? '#D97706' : '#B45309';
           ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.arc(hp.x, hp.y, 13, 0, Math.PI * 2);
           ctx.stroke();
         }
-        ctx.fillStyle = h.isWounded ? '#FEF3C7' : isEuropean ? '#FDE68A' : '#FFFFFF';
-        ctx.strokeStyle = isEncounterTarget ? '#B45309' : isEuropean ? '#92400E' : '#111827';
+        ctx.fillStyle = h.isWounded
+          ? '#FEF3C7'
+          : isFox
+          ? '#FB923C'
+          : isRaccoonDog
+          ? '#94A3B8'
+          : isEuropean
+          ? '#FDE68A'
+          : '#FFFFFF';
+        ctx.strokeStyle = isEncounterTarget
+          ? '#B45309'
+          : isFox
+          ? '#7C2D12'
+          : isRaccoonDog
+          ? '#0F172A'
+          : isEuropean
+          ? '#92400E'
+          : '#111827';
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(hp.x, hp.y, 5.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = isEncounterTarget ? '#92400E' : isEuropean ? '#78350F' : '#111827';
+        ctx.fillStyle = isEncounterTarget
+          ? '#92400E'
+          : isFox
+          ? '#7C2D12'
+          : isRaccoonDog
+          ? '#1E293B'
+          : isEuropean
+          ? '#78350F'
+          : '#111827';
         ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
         ctx.textAlign = 'left';
-        const speciesFi = isEuropean ? 'Rusakko' : 'Metsäjänis';
-        const speciesEn = isEuropean ? 'European hare' : 'Mountain hare';
-        ctx.fillText(
-          isEncounterTarget
+        const speciesFi = isFox
+          ? 'Kettu'
+          : isRaccoonDog
+          ? 'Supikoira'
+          : isEuropean
+          ? 'Rusakko'
+          : 'Metsäjänis';
+        const speciesEn = isFox
+          ? 'Red fox'
+          : isRaccoonDog
+          ? 'Raccoon dog'
+          : isEuropean
+          ? 'European hare'
+          : 'Mountain hare';
+        const text =
+          h.behavior === 'SEISONNASSA' && isRaccoonDog
+            ? lang === 'en'
+              ? 'Raccoon dog bayed!'
+              : 'Supikoira seisontahaukussa!'
+            : isEncounterTarget
             ? lang === 'en'
               ? `${speciesEn} in range!`
               : `${speciesFi} hollilla!`
             : lang === 'en'
             ? `${speciesEn}!`
-            : `${speciesFi}!`,
-          hp.x + 9,
-          hp.y + 4
-        );
+            : `${speciesFi}!`;
+        ctx.fillText(text, hp.x + 9, hp.y + 4);
       };
 
       if (opts.activeEncounterHareId) {
@@ -564,12 +619,72 @@ export class MapRenderer {
       }
     }
 
-    // Jänisten elinalueet, makuupaikat, yöreitit ja todelliset ajoreitit
+    // Ketunluolat ja piilopaikat kehittäjätilassa
+    if (opts.devMode && opts.showHareRanges && engine.map.denSites.length > 0) {
+      const devLang: Language = opts.lang ?? 'fi';
+      for (const den of engine.map.denSites) {
+        const dp = worldToScreen(den.pos.x, den.pos.y);
+        ctx.save();
+        ctx.translate(dp.x, dp.y);
+        ctx.fillStyle = '#78350F';
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(0, -6);
+        ctx.lineTo(6, 5);
+        ctx.lineTo(-6, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#78350F';
+        ctx.font = '600 9px "IBM Plex Mono", monospace';
+        ctx.textAlign = 'left';
+        const denLabel =
+          devLang === 'en'
+            ? den.kindFi === 'Pesäluola'
+              ? 'Fox den'
+              : den.kindFi === 'Louhikko'
+              ? 'Boulder den'
+              : den.kindFi === 'Ladon alus'
+              ? 'Under barn'
+              : 'Culvert'
+            : den.kindFi;
+        ctx.fillText(denLabel, 8, 3);
+        ctx.restore();
+      }
+    }
+
+    // Riistaeläinten elinalueet, makuupaikat, yöreitit ja todelliset ajoreitit
     for (const h of engine.hares) {
-      const isEuropean = h.profile.species === 'RUSAKKO';
+      const sp = h.profile.species ?? 'METSAJANIS';
+      const isEuropean = sp === 'RUSAKKO';
+      const isFox = sp === 'KETTU';
+      const isRaccoonDog = sp === 'SUPIKOIRA';
+
+      const mainColor = isFox
+        ? '#EA580C'
+        : isRaccoonDog
+        ? '#334155'
+        : isEuropean
+        ? '#D97706'
+        : '#7C3AED';
+      const labelColor = isFox
+        ? '#9A3412'
+        : isRaccoonDog
+        ? '#1E293B'
+        : isEuropean
+        ? '#92400E'
+        : '#4C1D95';
+
       if (opts.devMode && opts.showHareRanges) {
         const hc = worldToScreen(h.profile.homeCenter.x, h.profile.homeCenter.y);
-        ctx.strokeStyle = isEuropean ? 'rgba(217, 119, 6, 0.28)' : 'rgba(124, 58, 237, 0.25)';
+        ctx.strokeStyle = isFox
+          ? 'rgba(234, 88, 12, 0.28)'
+          : isRaccoonDog
+          ? 'rgba(51, 65, 85, 0.25)'
+          : isEuropean
+          ? 'rgba(217, 119, 6, 0.28)'
+          : 'rgba(124, 58, 237, 0.25)';
         ctx.setLineDash([6, 6]);
         ctx.lineWidth = 1.2;
         ctx.beginPath();
@@ -579,40 +694,52 @@ export class MapRenderer {
 
         for (const bed of h.profile.beddingSpots) {
           const bp = worldToScreen(bed.x, bed.y);
-          ctx.fillStyle = isEuropean ? 'rgba(217, 119, 6, 0.45)' : 'rgba(124, 58, 237, 0.45)';
+          ctx.fillStyle = isFox
+            ? 'rgba(234, 88, 12, 0.45)'
+            : isRaccoonDog
+            ? 'rgba(51, 65, 85, 0.45)'
+            : isEuropean
+            ? 'rgba(217, 119, 6, 0.45)'
+            : 'rgba(124, 58, 237, 0.45)';
           ctx.fillRect(bp.x - 3, bp.y - 3, 6, 6);
         }
       }
 
       // Yöreitti
       if (h.nightPath.length > 1) {
-        ctx.strokeStyle = isEuropean ? 'rgba(217, 119, 6, 0.34)' : 'rgba(99, 102, 241, 0.38)';
+        ctx.strokeStyle = isFox
+          ? 'rgba(234, 88, 12, 0.34)'
+          : isRaccoonDog
+          ? 'rgba(71, 85, 105, 0.34)'
+          : isEuropean
+          ? 'rgba(217, 119, 6, 0.34)'
+          : 'rgba(99, 102, 241, 0.38)';
         ctx.lineWidth = 1.2;
         ctx.beginPath();
         h.nightPath.forEach((pt, idx) => {
-          const sp = worldToScreen(pt.x, pt.y);
-          if (idx === 0) ctx.moveTo(sp.x, sp.y);
-          else ctx.lineTo(sp.x, sp.y);
+          const spPt = worldToScreen(pt.x, pt.y);
+          if (idx === 0) ctx.moveTo(spPt.x, spPt.y);
+          else ctx.lineTo(spPt.x, spPt.y);
         });
         ctx.stroke();
       }
 
       // Päiväreitti (todellinen pakoreitti)
       if (h.truePath.length > 1) {
-        ctx.strokeStyle = isEuropean ? '#D97706' : '#7C3AED';
+        ctx.strokeStyle = mainColor;
         ctx.lineWidth = 2.0;
         ctx.beginPath();
         h.truePath.forEach((pt, idx) => {
-          const sp = worldToScreen(pt.x, pt.y);
-          if (idx === 0) ctx.moveTo(sp.x, sp.y);
-          else ctx.lineTo(sp.x, sp.y);
+          const spPt = worldToScreen(pt.x, pt.y);
+          if (idx === 0) ctx.moveTo(spPt.x, spPt.y);
+          else ctx.lineTo(spPt.x, spPt.y);
         });
         ctx.stroke();
       }
 
-      // Todellinen jänissijainti
+      // Todellinen sijainti
       const hp = worldToScreen(h.pos.x, h.pos.y);
-      ctx.fillStyle = h.isHarvested ? '#475569' : h.isWounded ? '#B91C1C' : isEuropean ? '#D97706' : '#7C3AED';
+      ctx.fillStyle = h.isHarvested ? '#475569' : h.isWounded ? '#B91C1C' : mainColor;
       ctx.strokeStyle = '#FFFFFF';
       ctx.lineWidth = 1.6;
       ctx.beginPath();
@@ -622,10 +749,18 @@ export class MapRenderer {
 
       if (opts.devMode) {
         const lang: Language = opts.lang ?? 'fi';
-        ctx.fillStyle = h.isHarvested ? '#334155' : isEuropean ? '#92400E' : '#4C1D95';
+        ctx.fillStyle = h.isHarvested ? '#334155' : labelColor;
         ctx.font = '600 10px "IBM Plex Mono", monospace';
         ctx.textAlign = 'left';
-        const speciesTag = isEuropean
+        const speciesTag = isFox
+          ? lang === 'en'
+            ? 'Fox'
+            : 'kettu'
+          : isRaccoonDog
+          ? lang === 'en'
+            ? 'Rac.'
+            : 'supi'
+          : isEuropean
           ? lang === 'en'
             ? 'Eur.'
             : 'rusakko'

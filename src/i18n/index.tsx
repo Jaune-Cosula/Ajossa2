@@ -44,6 +44,8 @@ interface TranslationDict {
   diaryLosses: string;
   diaryHarvests: string;
   diaryDistance: string;
+  unofficialBadge: string;
+  diaryUnofficialNote: string;
   kennelModalTitle: string;
   kennelModalSubtitle: string;
   closeBtn: string;
@@ -132,10 +134,16 @@ interface TranslationDict {
   observationsTitle: string;
   noObservationsYet: string;
 
-  // Encounter Overlay
+  // Encounter Overlay & Baying Standoff
   encounterTitle: string;
   encounterTitleMountain: string;
   encounterTitleEuropean: string;
+  encounterTitleFox: string;
+  encounterTitleRaccoonDog: string;
+  bayedAlertBadge: string;
+  bayedBannerTitle: string;
+  bayedBannerDesc: (dogName: string, distM: number) => string;
+  dispatchRaccoonDogBtn: string;
   coverOpen: string;
   coverHalf: string;
   coverDense: string;
@@ -170,13 +178,14 @@ interface TranslationDict {
   summaryShots: string;
   summaryHarvests: string;
   summaryHarvestBreakdown: (total: number, clean: number, wounded: number) => string;
-  summarySpeciesBreakdown: (mountain: number, european: number) => string;
+  summarySpeciesBreakdown: (mountain: number, european: number, foxes?: number, raccoonDogs?: number) => string;
   summaryTotalBarks: string;
   summaryTotalBarksVal: (n: number) => string;
   summaryFatigue: string;
   pcsUnit: (n: number) => string;
   progressionTitle: (dogName: string) => string;
   progressionTestNotice: string;
+  progressionUnofficialNotice: string;
   progressionTooShortNotice: string;
   progressionNoBreakthrough: string;
   inspectRoutesBtn: string;
@@ -222,7 +231,7 @@ const FI_DICT: TranslationDict = {
   rainYes: 'Sadetta',
   rainNo: 'Poutaa',
   autoShootLabel: 'Automaattiampuminen',
-  autoShootHint: 'Metsästäjä yrittää ampua jäniksen automaattisesti hyvän ja turvallisen hollipaikan tullessa.',
+  autoShootHint: 'Metsästäjä yrittää ampua riistan automaattisesti hyvän ja turvallisen hollipaikan tullessa.',
   chooseDogFromKennel: 'Valitse koira omasta tarhasta',
   manageKennel: 'Hallinnoi tarhaa →',
   ageYearsShort: (age) => `${age} v`,
@@ -247,6 +256,8 @@ const FI_DICT: TranslationDict = {
   diaryLosses: 'Hukat',
   diaryHarvests: 'Kaadot',
   diaryDistance: 'Matka',
+  unofficialBadge: 'Epävirallinen',
+  diaryUnofficialNote: 'Kehittäjätila käytössä — ei kokemusta eikä saalista kirjattu.',
   kennelModalTitle: 'Koiratarha ja jahtipäiväkirjat',
   kennelModalSubtitle: 'Tarkastele koirien sanallisia taitoja, kokemusta ja menneitä metsästyspäiviä.',
   closeBtn: 'Sulje',
@@ -268,7 +279,7 @@ const FI_DICT: TranslationDict = {
   centerHunterTitle: 'Keskitä metsästäjään',
   centerDogGpsTitle: 'Keskitä koiran GPS-pisteeseen',
   replayBarTitle: 'Reittien jälkianalyysi:',
-  replayHares: 'Violetti = Metsäjänis · Meripihka = Rusakko',
+  replayHares: 'Violetti = Metsäjänis · Meripihka = Rusakko · Oranssi = Kettu · Harmaa = Supi',
   replayDog: 'Punainen = Koiran reitti',
   replayHunter: 'Sininen = Metsästäjä',
   showSummaryBtn: 'Näytä yhteenveto',
@@ -324,9 +335,16 @@ const FI_DICT: TranslationDict = {
   observationsTitle: 'Havainnot',
   noObservationsYet: 'Ei kirjattuja havaintoja vielä.',
 
-  encounterTitle: 'Ampumatilanne · Jänis hollilla',
+  encounterTitle: 'Ampumatilanne · Riista hollilla',
   encounterTitleMountain: 'Ampumatilanne · Metsäjänis hollilla',
   encounterTitleEuropean: 'Ampumatilanne · Rusakko hollilla',
+  encounterTitleFox: 'Ampumatilanne · Kettu hollilla',
+  encounterTitleRaccoonDog: 'Ampumatilanne · Supikoira hollilla',
+  bayedAlertBadge: 'Seisontahaukku',
+  bayedBannerTitle: 'Supikoira seisontahaukussa!',
+  bayedBannerDesc: (dogName, distM) =>
+    `${dogName} pitää supikoiraa paikoillaan (${distM} m päässä). Voit lopettaa supin tai kutsua koiran pois.`,
+  dispatchRaccoonDogBtn: 'Lopeta supikoira',
   coverOpen: 'Avoin',
   coverHalf: 'Puolipeitteinen',
   coverDense: 'Tiheä suoja',
@@ -336,10 +354,10 @@ const FI_DICT: TranslationDict = {
   shooterSteady: 'Paikallaan (vakaa)',
   shooterMoving: 'Liikkeessä',
   assessmentLabel: 'Arvio',
-  dogInLineWarning: (distM) => `Varoitus: Koira on lähellä ampumalinjaa (${distM} m jäniksestä).`,
+  dogInLineWarning: (distM) => `Varoitus: Koira on lähellä ampumalinjaa (${distM} m riistasta).`,
   shotOddsTitle: 'Onnistumismahdollisuus',
   shotOddsBreakdown: (cleanPct, woundPct, missPct) => `Kaato ${cleanPct} % · Haavakko ${woundPct} % · Ohi ${missPct} %`,
-  shotLongRangeWarn: 'Pitkä ampumamatka — odota lähemmäs jos jänis tulee kohti.',
+  shotLongRangeWarn: 'Pitkä ampumamatka — odota lähemmäs jos riista tulee kohti.',
   autoShootWaiting: 'Automaattiampuminen päällä — odottaa hyvää hollipaikkaa.',
   shootBtn: 'Ammu (haulikko)',
   letPassBtn: 'Anna mennä',
@@ -356,17 +374,26 @@ const FI_DICT: TranslationDict = {
   summaryDriveTime: 'Aktiivinen ajoaika',
   summaryBarkingDriveTime: 'Ajominuutit (haukulla)',
   summaryLosses: 'Hukat (selvitetyt / kaikki)',
-  summarySightings: 'Jänishavainnot',
+  summarySightings: 'Näköhavainnot riistasta',
   summaryShots: 'Ammutut laukaukset',
   summaryHarvests: 'Saalis (kaadot)',
   summaryHarvestBreakdown: (total, clean, wounded) => `${total} kpl (${clean} puhdasta, ${wounded} haavakkoa)`,
-  summarySpeciesBreakdown: (mountain, european) => `${mountain} metsäjänistä, ${european} rusakkoa`,
+  summarySpeciesBreakdown: (mountain, european, foxes = 0, raccoonDogs = 0) => {
+    const parts: string[] = [];
+    if (mountain > 0) parts.push(`${mountain} metsäjänistä`);
+    if (european > 0) parts.push(`${european} rusakkoa`);
+    if (foxes > 0) parts.push(`${foxes} kettua`);
+    if (raccoonDogs > 0) parts.push(`${raccoonDogs} supikoiraa`);
+    return parts.length > 0 ? parts.join(', ') : `${mountain} metsäjänistä`;
+  },
   summaryTotalBarks: 'Koiran haukkujen määrä',
   summaryTotalBarksVal: (n) => `${n} haukkua`,
   summaryFatigue: 'Koiran rasitus päivän lopussa',
   pcsUnit: (n) => `${n} kpl`,
   progressionTitle: (dogName) => `Koiran kehitys ja päiväkirja (${dogName})`,
   progressionTestNotice: 'Testitilanteen tuloksia ei kirjata koiratarhan päiväkirjaan.',
+  progressionUnofficialNotice:
+    'Kehittäjätila oli käytössä — päivältä ei kertynyt koiralle kokemusta eikä saalista kirjattu. Jahti merkittiin päiväkirjaan epävirallisena.',
   progressionTooShortNotice:
     'Jahti kirjattiin päiväkirjaan, mutta lyhyestä kestosta johtuen uusia taitokehityksiä ei vielä kertynyt.',
   progressionNoBreakthrough: 'Jahti kirjattiin koiran päiväkirjaan. Tällä kertaa ei tullut uusia läpimurtoja taidoissa.',
@@ -383,8 +410,8 @@ const FI_DICT: TranslationDict = {
   devLossReason: (reason, sec) => `Hukan syy: ${reason} (${sec} s)`,
   devMapLayers: 'Karttatasot (kehittäjätila)',
   devShowScent: 'Näytä hajujäljet (voimakkuus ja ikä)',
-  devShowHareRanges: 'Näytä jänisten elinalueet ja makuut',
-  devSimulatedHares: (n) => `Simuloidut jänikset (${n} kpl)`,
+  devShowHareRanges: 'Näytä elinalueet, makuut ja ketunluolat',
+  devSimulatedHares: (n) => `Simuloidut riistaeläimet (${n} kpl)`,
   devStressSpeed: (stressPct, kmh) => `Stressi ${stressPct}% · ${kmh} km/h`,
   devSimParams: 'Simulaatioparametrit',
   devScentDecay: 'Hajun haihtumisnopeus',
@@ -437,6 +464,8 @@ const EN_DICT: TranslationDict = {
   diaryLosses: 'Checks',
   diaryHarvests: 'Bagged',
   diaryDistance: 'Distance',
+  unofficialBadge: 'Unofficial',
+  diaryUnofficialNote: 'Dev Mode used — no experience or harvest recorded.',
   kennelModalTitle: 'Kennel & Hunt Diaries',
   kennelModalSubtitle: 'Review each hound’s verbal skill profile, experience, and past hunting days.',
   closeBtn: 'Close',
@@ -458,7 +487,7 @@ const EN_DICT: TranslationDict = {
   centerHunterTitle: 'Center on hunter',
   centerDogGpsTitle: 'Center on hound GPS',
   replayBarTitle: 'Post-Hunt Route Analysis:',
-  replayHares: 'Purple = Mountain hare · Amber = European hare',
+  replayHares: 'Purple = Mtn hare · Amber = Eur hare · Orange = Fox · Slate = Raccoon dog',
   replayDog: 'Red = Hound route',
   replayHunter: 'Blue = Hunter',
   showSummaryBtn: 'Show summary',
@@ -514,9 +543,16 @@ const EN_DICT: TranslationDict = {
   observationsTitle: 'Field Log',
   noObservationsYet: 'No observations recorded yet.',
 
-  encounterTitle: 'Shot Opportunity · Hare in Range',
+  encounterTitle: 'Shot Opportunity · Quarry in Range',
   encounterTitleMountain: 'Shot Opportunity · Mountain Hare in Range',
   encounterTitleEuropean: 'Shot Opportunity · European Hare in Range',
+  encounterTitleFox: 'Shot Opportunity · Red Fox in Range',
+  encounterTitleRaccoonDog: 'Shot Opportunity · Raccoon Dog in Range',
+  bayedAlertBadge: 'Baying alert',
+  bayedBannerTitle: 'Raccoon dog held at bay!',
+  bayedBannerDesc: (dogName, distM) =>
+    `${dogName} is holding a raccoon dog at bay (${distM} m away). Dispatch it or recall the hound.`,
+  dispatchRaccoonDogBtn: 'Dispatch raccoon dog',
   coverOpen: 'Open',
   coverHalf: 'Partial cover',
   coverDense: 'Dense cover',
@@ -526,10 +562,10 @@ const EN_DICT: TranslationDict = {
   shooterSteady: 'Stationary (steady)',
   shooterMoving: 'Moving',
   assessmentLabel: 'Assessment',
-  dogInLineWarning: (distM) => `Warning: Hound is near the line of fire (${distM} m from hare).`,
+  dogInLineWarning: (distM) => `Warning: Hound is near the line of fire (${distM} m from target).`,
   shotOddsTitle: 'Shot success probability',
   shotOddsBreakdown: (cleanPct, woundPct, missPct) => `Clean kill ${cleanPct}% · Wound ${woundPct}% · Miss ${missPct}%`,
-  shotLongRangeWarn: 'Long range — wait for a closer shot if the hare is approaching.',
+  shotLongRangeWarn: 'Long range — wait for a closer shot if the quarry is approaching.',
   autoShootWaiting: 'Auto-shoot active — waiting for a clean shot.',
   shootBtn: 'Shoot (shotgun)',
   letPassBtn: 'Let pass',
@@ -546,17 +582,26 @@ const EN_DICT: TranslationDict = {
   summaryDriveTime: 'Active drive time',
   summaryBarkingDriveTime: 'Drive minutes (with voice)',
   summaryLosses: 'Checks (solved / total)',
-  summarySightings: 'Hare sightings',
+  summarySightings: 'Wildlife sightings',
   summaryShots: 'Shots fired',
   summaryHarvests: 'Bagged (harvests)',
   summaryHarvestBreakdown: (total, clean, wounded) => `${total} (${clean} clean, ${wounded} wounded)`,
-  summarySpeciesBreakdown: (mountain, european) => `${mountain} mountain, ${european} European`,
+  summarySpeciesBreakdown: (mountain, european, foxes = 0, raccoonDogs = 0) => {
+    const parts: string[] = [];
+    if (mountain > 0) parts.push(`${mountain} mountain`);
+    if (european > 0) parts.push(`${european} European`);
+    if (foxes > 0) parts.push(`${foxes} fox`);
+    if (raccoonDogs > 0) parts.push(`${raccoonDogs} raccoon dog`);
+    return parts.length > 0 ? parts.join(', ') : `${mountain} mountain`;
+  },
   summaryTotalBarks: 'Total hound barks',
   summaryTotalBarksVal: (n) => `${n} barks`,
   summaryFatigue: 'Hound fatigue at day end',
   pcsUnit: (n) => `${n}`,
   progressionTitle: (dogName) => `Hound Progression & Diary (${dogName})`,
   progressionTestNotice: 'Developer test scenario results are not recorded to the kennel diary.',
+  progressionUnofficialNotice:
+    'Dev Mode was enabled — no hound experience was gained and harvests were not recorded. Logged to the diary as unofficial.',
   progressionTooShortNotice:
     'Hunt was logged to the diary, though too brief for new skill progression.',
   progressionNoBreakthrough: 'Hunt logged to the diary. No new skill breakthroughs rolled this time.',
@@ -573,8 +618,8 @@ const EN_DICT: TranslationDict = {
   devLossReason: (reason, sec) => `Loss cause: ${reason} (${sec} s)`,
   devMapLayers: 'Map layers (dev mode)',
   devShowScent: 'Show scent nodes (strength & age)',
-  devShowHareRanges: 'Show hare home ranges & bedding spots',
-  devSimulatedHares: (n) => `Simulated hares (${n})`,
+  devShowHareRanges: 'Show home ranges, bedding & fox dens',
+  devSimulatedHares: (n) => `Simulated wildlife (${n})`,
   devStressSpeed: (stressPct, kmh) => `Stress ${stressPct}% · ${kmh} km/h`,
   devSimParams: 'Simulation parameters',
   devScentDecay: 'Scent decay rate',

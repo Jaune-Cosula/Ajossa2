@@ -201,6 +201,7 @@ export class ScentGrid {
         n.isBacktrack ? 1 : 0,
         Math.round(n.vx * 1000) / 1000,
         Math.round(n.vy * 1000) / 1000,
+        n.species ?? 'METSAJANIS',
       ]),
     };
   }
@@ -210,6 +211,11 @@ export class ScentGrid {
     this.nextNodeId = Math.max(1, Number(snapshot.nextNodeId) || 1);
     for (const row of snapshot.nodes) {
       if (!Array.isArray(row) || row.length < 11) continue;
+      const rawSp = row.length >= 12 ? String(row[11]) : 'METSAJANIS';
+      const species: HareSpecies =
+        rawSp === 'RUSAKKO' || rawSp === 'KETTU' || rawSp === 'SUPIKOIRA'
+          ? rawSp
+          : 'METSAJANIS';
       const node: ScentNode = {
         id: Number(row[0]),
         hareId: String(row[1]),
@@ -222,6 +228,7 @@ export class ScentGrid {
         isBacktrack: Boolean(row[8]),
         vx: Number(row[9]),
         vy: Number(row[10]),
+        species,
       };
       this.allNodes.push(node);
       this.buckets[this.bucketIndex(node.x, node.y)].push(node);
@@ -308,10 +315,15 @@ export class ScentGrid {
       weather.snowDepthCm >= 2 || TERRAIN_TABLE[freshestNode.terrain].trackVisibility >= 0.78;
     let speciesHintFi: string | undefined;
     if (clearPrintSurface && freshestNode.species) {
-      speciesHintFi =
-        freshestNode.species === 'RUSAKKO'
-          ? 'Kapeampi, terävämpi käpäläjälki (rusakko)'
-          : 'Leveä lumikenkäjälki (metsäjänis)';
+      if (freshestNode.species === 'KETTU') {
+        speciesHintFi = 'Suoraviivainen helminauhajälki (kettu)';
+      } else if (freshestNode.species === 'SUPIKOIRA') {
+        speciesHintFi = 'Pieni töpöttävä käpäläjälki kahden tassun parina (supikoira)';
+      } else if (freshestNode.species === 'RUSAKKO') {
+        speciesHintFi = 'Kapeampi, terävämpi käpäläjälki (rusakko)';
+      } else {
+        speciesHintFi = 'Leveä lumikenkäjälki (metsäjänis)';
+      }
     }
     return {
       id: `inspect-${Math.round(currentTimeSec)}`,

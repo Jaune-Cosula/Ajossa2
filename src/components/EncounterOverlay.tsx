@@ -67,6 +67,10 @@ export const EncounterOverlay: React.FC<EncounterOverlayProps> = ({
           <h3 className="font-display text-sm font-bold text-[#1A201C]">
             {encounter.species === 'RUSAKKO'
               ? t.encounterTitleEuropean
+              : encounter.species === 'KETTU'
+              ? t.encounterTitleFox
+              : encounter.species === 'SUPIKOIRA'
+              ? t.encounterTitleRaccoonDog
               : encounter.species === 'METSAJANIS'
               ? t.encounterTitleMountain
               : t.encounterTitle}

@@ -250,12 +250,26 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
           ) : (
             <div className="mt-3 max-h-64 space-y-2.5 overflow-y-auto pr-1">
               {inspectedDog.history.map((entry) => (
-                <div key={entry.id} className="rounded-md border border-[#ECEFE9] bg-[#FAFBF9] p-2.5 text-xs">
+                <div
+                  key={entry.id}
+                  className={`rounded-md border p-2.5 text-xs ${
+                    entry.isUnofficial
+                      ? 'border-[#E6D5A9] bg-[#FFFDF7]'
+                      : 'border-[#ECEFE9] bg-[#FAFBF9]'
+                  }`}
+                >
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="font-semibold text-[#1A201C]">
-                      {formatDateLoc(entry.createdAtMs, lang)} · {entry.mapNameFi ? `${entry.mapNameFi} · ` : ''}
-                      {getWeatherNameFromFi(entry.weatherNameFi, lang)}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-[#1A201C]">
+                        {formatDateLoc(entry.createdAtMs, lang)} · {entry.mapNameFi ? `${entry.mapNameFi} · ` : ''}
+                        {getWeatherNameFromFi(entry.weatherNameFi, lang)}
+                      </span>
+                      {entry.isUnofficial && (
+                        <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-semibold text-[#92400E]">
+                          {t.unofficialBadge}
+                        </span>
+                      )}
+                    </div>
                     <span className="font-mono text-[11px] text-[#5A655E] tabular-nums">
                       {formatClockTime(entry.startTimeSec)}–{formatClockTime(entry.endTimeSec)}
                     </span>
@@ -264,15 +278,21 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
                     <span>{t.diaryDriveMinutes}: {formatDurationLoc(entry.barkingDriveTimeSec, lang)}</span>
                     <span>{t.diaryJumps}: {entry.jumpsCount}</span>
                     <span>{t.diaryLosses}: {entry.solvedLossesCount}/{entry.lossesCount}</span>
-                    <span>{t.diaryHarvests}: {entry.harvestedCount}</span>
+                    <span>{t.diaryHarvests}: {entry.isUnofficial ? '—' : entry.harvestedCount}</span>
                     <span>{t.diaryDistance}: {(entry.dogDistanceM / 1000).toFixed(1)} km</span>
                   </div>
-                  {entry.improvementsFi.length > 0 && (
-                    <div className="mt-1.5 border-t border-[#E6EAE3] pt-1.5 text-[11px] font-medium text-[#2F5233]">
-                      {entry.improvementsFi.map((imp, idx) => (
-                        <div key={idx}>• {translateSimText(imp, lang)}</div>
-                      ))}
+                  {entry.isUnofficial ? (
+                    <div className="mt-1.5 border-t border-[#EFE4C4] pt-1.5 text-[11px] text-[#92400E]">
+                      {t.diaryUnofficialNote}
                     </div>
+                  ) : (
+                    entry.improvementsFi.length > 0 && (
+                      <div className="mt-1.5 border-t border-[#E6EAE3] pt-1.5 text-[11px] font-medium text-[#2F5233]">
+                        {entry.improvementsFi.map((imp, idx) => (
+                          <div key={idx}>• {translateSimText(imp, lang)}</div>
+                        ))}
+                      </div>
+                    )
                   )}
                 </div>
               ))}

@@ -35,6 +35,7 @@ export const DEFAULT_FINNISH_HOUND: DogTraits = {
   tottelevaisuus: 0.65,
   yhteydenpito: 0.58,
   kestavyys: 0.78,
+  petoverisyys: 0.46,
 };
 
 export const DOG_PRESETS: DogTraits[] = [
@@ -62,6 +63,7 @@ export const DOG_PRESETS: DogTraits[] = [
     tottelevaisuus: 0.84,
     yhteydenpito: 0.74,
     kestavyys: 0.72,
+    petoverisyys: 0.12,
   },
   {
     id: 'vilkas',
@@ -86,6 +88,7 @@ export const DOG_PRESETS: DogTraits[] = [
     tottelevaisuus: 0.42,
     yhteydenpito: 0.36,
     kestavyys: 0.84,
+    petoverisyys: 0.78,
   },
   {
     id: 'kajo',
@@ -110,6 +113,7 @@ export const DOG_PRESETS: DogTraits[] = [
     tottelevaisuus: 0.68,
     yhteydenpito: 0.60,
     kestavyys: 0.90,
+    petoverisyys: 0.34,
   },
 ];
 
@@ -151,6 +155,8 @@ export function createDog(startPos: Vec2, traits: DogTraits = DEFAULT_FINNISH_HO
     gpsSpeedMs: 0,
     gpsTrack: [{ x: startPos.x, y: startPos.y, timeSec: 0, barkRate: 0 }],
     gpsBarksInInterval: 0,
+    bayedAnimalId: null,
+    bayStartTimeSec: 0,
   };
 }
 
@@ -159,7 +165,7 @@ export interface DogStepContext {
   timeSec: number;
   map: WorldMap;
   scent: ScentGrid;
-  hares: readonly HareState[]; // Käytetään VAIN jos jänis hyppää suoraan näköetäisyydeltä koiran edestä!
+  hares: HareState[]; // Käytetään näköhavaintoon, supikoiran pysäytykseen ja luolavarmistukseen
   hunterPos: Vec2;
   weather: WeatherPreset;
   rng: SeededRandom;
@@ -168,10 +174,26 @@ export interface DogStepContext {
   onBark?: (pos: Vec2, intensity: number, mode: DogStateMode) => void;
   onEvent?: (category: 'KOIRA' | 'HUKKA', msg: string, devOnly: boolean) => void;
   onStats?: (kind: 'JUMP' | 'LOSS_START' | 'LOSS_SOLVED', durationSec?: number) => void;
+  onRaccoonDogGrabbed?: (animal: HareState, byArrival: boolean) => void;
 }
 
 export function stepDog(dog: DogState, ctx: DogStepContext): void {
-  const { dtSec, timeSec, map, scent, hares, hunterPos, weather, rng, scentDecayMult, dogNoseMult, onBark, onEvent, onStats } = ctx;
+  const {
+    dtSec,
+    timeSec,
+    map,
+    scent,
+    hares,
+    hunterPos,
+    weather,
+    rng,
+    scentDecayMult,
+    dogNoseMult,
+    onBark,
+    onEvent,
+    onStats,
+    onRaccoonDogGrabbed,
+  } = ctx;
 
   // Väsymys kertyy työn rasittavuuden mukaan
   const fatigueCost =
@@ -212,8 +234,20 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
     if (dog.recallResistanceTimer <= 0) {
       const obedienceFactor = dog.traits.tottelevaisuus * (1.0 - dog.fatigue * 0.25);
       // Ajossa oleva koira tottelee huonommin kuin vapaassa haussa oleva
-      const resistance = dog.mode === 'AJO' ? 0.68 : dog.mode === 'YOJALJEN_SELVITYS' ? 0.35 : 0.12;
+      const resistance =
+        dog.mode === 'AJO'
+          ? 0.68
+          : dog.mode === 'SEISONTAHAUKKU'
+          ? 0.42
+          : dog.mode === 'YOJALJEN_SELVITYS'
+          ? 0.35
+          : 0.12;
       if (rng.next() < Math.max(0.15, obedienceFactor - resistance + 0.35)) {
+        if (dog.bayedAnimalId) {
+          const bAnim = hares.find((h) => h.profile.id === dog.bayedAnimalId);
+          if (bAnim) bAnim.bayedByDog = false;
+        }
+        dog.bayedAnimalId = null;
         transitionDogMode(dog, 'PALUU', timeSec, onEvent, 'Koira kuuli kutsun ja kääntyi palaamaan.');
       } else {
         dog.recallResistanceTimer = rng.range(18, 45);
@@ -252,9 +286,12 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
     minDetectThreshold
   );
 
-  // Pisteytä havaitut jäljet koiran nenälle (tuoreus + voimakkuus + eteenpäin suuntautuvuus)
+  // Pisteytä havaitut jäljet koiran nenälle (tuoreus + voimakkuus + eteenpäin suuntautuvuus + petoverisyys)
+  const peto = dog.traits.petoverisyys ?? 0.45;
+  const animalById = new Map<string, HareState>();
   const completedHareIds = new Set<string>();
   for (const h of hares) {
+    animalById.set(h.profile.id, h);
     if (h.isHarvested && h.dogVerifiedHarvest) {
       completedHareIds.add(h.profile.id);
     }
@@ -267,6 +304,28 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
   for (const ev of rawScents) {
     if (completedHareIds.has(ev.node.hareId)) {
       continue;
+    }
+
+    const animal = animalById.get(ev.node.hareId);
+    const sp = ev.node.species ?? animal?.profile.species ?? 'METSAJANIS';
+
+    // Jos kettu on jo mennyt luolaan eikä ole juuri koiran ajossa, ohita vanha jälki
+    if (animal && animal.behavior === 'LUOLASSA' && dog.activeHareId !== animal.profile.id) {
+      continue;
+    }
+
+    // Petoverisyys määrää syttyykö koira supikoiralle tai ketulle
+    if (sp === 'SUPIKOIRA') {
+      if (peto < 0.16) continue;
+      if (dog.mode === 'AJO' && dog.activeHareId && dog.activeHareId !== ev.node.hareId && (peto < 0.62 || ev.ageSec > 120)) {
+        continue;
+      }
+    } else if (sp === 'KETTU') {
+      if (peto < 0.30) continue;
+      if (peto < 0.68) {
+        if (ev.ageSec > 600) continue;
+        if (dog.mode === 'AJO' && dog.activeHareId && dog.activeHareId !== ev.node.hareId) continue;
+      }
     }
 
     const alreadyVisited = dog.visitedNodeIds.has(ev.node.id);
@@ -305,10 +364,24 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
     const flightBonus = ev.node.isFlight ? 0.85 : 0;
     const chasedHareBonus =
       dog.activeHareId && ev.node.hareId === dog.activeHareId ? 0.55 : 0;
+
+    // Korkea petoverisyys: kuuma ketunjälki houkuttelee vaihtamaan kesken jänisajonkin
+    let predatorBonus = 0;
+    if (sp === 'KETTU') {
+      if (dog.mode === 'AJO' && dog.activeHareId && dog.activeHareId !== ev.node.hareId && peto >= 0.68 && ev.ageSec < 160 && ev.effectiveStrength > 0.30) {
+        predatorBonus = 0.85 + peto * 0.95;
+      } else {
+        predatorBonus = (peto - 0.35) * 0.7;
+      }
+    } else if (sp === 'SUPIKOIRA' && dog.mode !== 'AJO') {
+      predatorBonus = (peto - 0.15) * 0.65;
+    }
+
     const score =
       ev.effectiveStrength * 1.4 +
       flightBonus +
-      chasedHareBonus -
+      chasedHareBonus +
+      predatorBonus -
       agePenalty * 0.45 +
       dirBonus -
       (alreadyVisited ? 0.95 : 0);
@@ -328,20 +401,23 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
   perceived.sort((a, b) => b.score - a.score);
   dog.perceivedScents = perceived.slice(0, 12);
 
-  // Lähinäköhavainto ja ilmavainu makuulla olevaan jänikseen
+  // Lähinäköhavainto ja ilmavainu makuulla olevaan riistaan (petoverisyyden suodattamana)
   let visualFlushHare: HareState | null = null;
   const dogSightRange = 22 * props.visibilityMult;
   const airScentBase = dog.remuBurstRemainingSec > 0 ? 32 + dog.traits.ilmavainu * 24 : 18 + dog.traits.ilmavainu * 14;
   for (const h of hares) {
-    if (h.isHarvested || h.isCollapsed) continue;
+    if (h.isHarvested || h.isCollapsed || h.behavior === 'LUOLASSA') continue;
+    const hSp = h.profile.species ?? 'METSAJANIS';
+    if (hSp === 'SUPIKOIRA' && peto < 0.16) continue;
+    if (hSp === 'KETTU' && peto < 0.30) continue;
     const dx = h.pos.x - dog.pos.x;
     const dy = h.pos.y - dog.pos.y;
     const d = Math.hypot(dx, dy);
-    if (d <= dogSightRange && (h.behavior === 'PAKO_AJO' || h.behavior === 'VAROVAINEN' || h.behavior === 'MAKUULLA')) {
+    if (d <= dogSightRange && (h.behavior === 'PAKO_AJO' || h.behavior === 'VAROVAINEN' || h.behavior === 'MAKUULLA' || h.behavior === 'SEISONNASSA')) {
       visualFlushHare = h;
       break;
     }
-    // Ilmavainulla toimiva koira voi saada tuulen alta suoran hajun makuulla olevasta jäniksestä
+    // Ilmavainulla toimiva koira voi saada tuulen alta suoran hajun makuulla olevasta riistasta
     if (d <= airScentBase && (h.behavior === 'MAKUULLA' || h.behavior === 'VAROVAINEN')) {
       const windToDog = Math.atan2(dog.pos.y - h.pos.y, dog.pos.x - h.pos.x);
       const windAlign = Math.cos(windToDog - weather.windDirRad);
@@ -365,10 +441,156 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
     dog.visitedNodeIds = new Set(keep);
   }
 
+  // Supikoiran pysäyttäminen seisontahaukkuun (koira saavuttaa hitaan supin nopeasti)
+  if (
+    dog.mode !== 'SEISONTAHAUKKU' &&
+    dog.mode !== 'PALUU' &&
+    peto >= 0.16
+  ) {
+    for (const h of hares) {
+      if (h.isHarvested || h.profile.species !== 'SUPIKOIRA') continue;
+      const distSupi = Math.hypot(h.pos.x - dog.pos.x, h.pos.y - dog.pos.y);
+      if (distSupi <= 14 && (h.behavior === 'PAKO_AJO' || h.behavior === 'MAKUULLA' || h.behavior === 'VAROVAINEN' || h.behavior === 'SEISONNASSA')) {
+        if (peto >= 0.88 && rng.next() < 0.08) {
+          h.isHarvested = true;
+          h.harvestedAtSec = timeSec;
+          h.dogVerifiedHarvest = true;
+          h.speedMs = 0;
+          onRaccoonDogGrabbed?.(h, false);
+          dog.activeHareId = null;
+          dog.bayedAnimalId = null;
+          transitionDogMode(dog, 'HAUN_JATKAMINEN', timeSec, onEvent, `${dog.traits.name} kävi supikoiraan kiinni ja jatkoi hakua.`);
+        } else {
+          h.behavior = 'SEISONNASSA';
+          h.speedMs = 0;
+          h.bayedByDog = true;
+          h.lastThreatPos = { ...dog.pos };
+          h.lastThreatTimeSec = timeSec;
+          dog.bayedAnimalId = h.profile.id;
+          dog.activeHareId = h.profile.id;
+          dog.bayStartTimeSec = timeSec;
+          dog.currentTarget = { ...h.pos };
+          dog.barkTimerSec = 0;
+          transitionDogMode(dog, 'SEISONTAHAUKKU', timeSec, onEvent);
+          onEvent?.('KOIRA', `${dog.traits.name} jäi paikalleen tiheään seisontahaukkuun!`, false);
+          onEvent?.('KOIRA', `${dog.traits.name} pysäytti supikoiran (${h.profile.nameFi}) seisontahaukkuun.`, true);
+        }
+        return;
+      }
+    }
+  }
+
+  // Jos koira ajaa kettua ja saavuttaa sen pesäluolan/louhikon suulle
+  if (
+    dog.activeHareId &&
+    (dog.mode === 'AJO' ||
+      dog.mode === 'YLOSOTTO' ||
+      dog.mode === 'YOJALJEN_SELVITYS' ||
+      dog.mode === 'HUKKA' ||
+      dog.mode === 'HUKKATYOSKENTELY')
+  ) {
+    const chased = animalById.get(dog.activeHareId);
+    if (chased && chased.profile.species === 'KETTU' && chased.behavior === 'LUOLASSA') {
+      const distToDen = Math.hypot(chased.pos.x - dog.pos.x, chased.pos.y - dog.pos.y);
+      if (distToDen <= 22) {
+        const denAge = timeSec - (chased.wentToDenAtSec ?? timeSec);
+        if (denAge < 22) {
+          // Muutama luolahaukahdus luolan suulla ennen jättöä
+          moveDogToward(dog, chased.pos, 1.5, dtSec, map);
+          dog.barkTimerSec -= dtSec;
+          if (dog.barkTimerSec <= 0) {
+            emitDogBark(dog, timeSec, 0.72, onBark);
+            dog.barkTimerSec = rng.range(1.2, 2.2);
+          }
+          return;
+        }
+        for (const ev of rawScents) {
+          if (ev.node.hareId === chased.profile.id) {
+            dog.visitedNodeIds.add(ev.node.id);
+          }
+        }
+        dog.activeHareId = null;
+        transitionDogMode(
+          dog,
+          dog.fatigue > 0.82 ? 'PALUU' : 'HAUN_JATKAMINEN',
+          timeSec,
+          onEvent,
+          `${dog.traits.name} ajoi ketun luolaan / piiloon ja siirtyi uuteen hakuun.`
+        );
+        return;
+      }
+    }
+  }
+
   const bestScent = perceived[0] ?? null;
 
   // 4. Tilakoneen logiikka
   switch (dog.mode) {
+    case 'SEISONTAHAUKKU': {
+      const bayed = dog.bayedAnimalId ? animalById.get(dog.bayedAnimalId) : null;
+      if (!bayed || bayed.isHarvested || bayed.behavior === 'LUOLASSA') {
+        dog.bayedAnimalId = null;
+        dog.activeHareId = null;
+        transitionDogMode(dog, 'HAUN_JATKAMINEN', timeSec, onEvent, `${dog.traits.name} vapautui seisontahaukusta ja jatkaa hakua.`);
+        break;
+      }
+
+      bayed.behavior = 'SEISONNASSA';
+      bayed.bayedByDog = true;
+      bayed.speedMs = 0;
+      bayed.lastThreatPos = { ...dog.pos };
+      bayed.lastThreatTimeSec = timeSec;
+
+      // Koiran liikehdintä 4–8 m etäisyydellä pysäytetyn supin ympärillä
+      dog.searchAngle = (Number.isFinite(dog.searchAngle) ? dog.searchAngle : 0) + dtSec * 0.45;
+      const orbitDist = 5.5;
+      const targetPos = map.clampToWorld({
+        x: bayed.pos.x + Math.cos(dog.searchAngle) * orbitDist,
+        y: bayed.pos.y + Math.sin(dog.searchAngle) * orbitDist,
+      });
+      dog.currentTarget = targetPos;
+      moveDogToward(dog, targetPos, 1.35, dtSec, map);
+      dog.heading = Math.atan2(bayed.pos.y - dog.pos.y, bayed.pos.x - dog.pos.x);
+
+      // Tiheä paikallaan pysyvä seisontahaukku
+      dog.barkTimerSec -= dtSec;
+      if (dog.barkTimerSec <= 0) {
+        emitDogBark(dog, timeSec, 0.88, onBark);
+        dog.barkTimerSec = rng.range(0.75, 1.30);
+      }
+
+      // Kun ohjaaja saapuu lähelle, rohkeampi/petoverinen koira voi käydä supiin kiinni
+      const hunterToBayed = Math.hypot(hunterPos.x - bayed.pos.x, hunterPos.y - bayed.pos.y);
+      if (hunterToBayed <= 20 && peto >= 0.52 && rng.next() < (0.05 + (peto - 0.52) * 0.24) * dtSec) {
+        bayed.isHarvested = true;
+        bayed.harvestedAtSec = timeSec;
+        bayed.dogVerifiedHarvest = true;
+        bayed.speedMs = 0;
+        onRaccoonDogGrabbed?.(bayed, true);
+        dog.bayedAnimalId = null;
+        dog.activeHareId = null;
+        transitionDogMode(dog, 'HAUN_JATKAMINEN', timeSec, onEvent);
+        onEvent?.('KOIRA', `${dog.traits.name} rohkaistui saapumisestasi ja lopetti supikoiran itse!`, false);
+        break;
+      }
+
+      // Pitkän odotuksen jälkeen vähäpetoverinen tai väsynyt koira saattaa luovuttaa
+      const bayElapsed = timeSec - (dog.bayStartTimeSec ?? timeSec);
+      if (bayElapsed > 720 && (peto < 0.32 || dog.fatigue > 0.86)) {
+        bayed.bayedByDog = false;
+        dog.bayedAnimalId = null;
+        dog.activeHareId = null;
+        transitionDogMode(
+          dog,
+          dog.fatigue > 0.84 ? 'PALUU' : 'HAUN_JATKAMINEN',
+          timeSec,
+          onEvent,
+          `${dog.traits.name} jätti pitkän seisontahaukun ja jatkoi hakua.`
+        );
+      }
+      break;
+    }
+
     case 'VAPAA_HAKU':
     case 'HAUN_JATKAMINEN': {
       // Tarkista näkö- tai hajuhavainto
@@ -376,8 +598,10 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
         dog.activeHareId = visualFlushHare.profile.id;
         dog.lastStrongScentPos = { ...visualFlushHare.pos };
         dog.lastStrongScentTimeSec = timeSec;
-        transitionDogMode(dog, 'YLOSOTTO', timeSec, onEvent, `${dog.traits.name} sai näköhavainnon ja nosti jäniksen ylös!`);
-        onStats?.('JUMP');
+        transitionDogMode(dog, 'YLOSOTTO', timeSec, onEvent, `${dog.traits.name} sai näköhavainnon ja nosti riistan ylös!`);
+        if (visualFlushHare.profile.species !== 'SUPIKOIRA') {
+          onStats?.('JUMP');
+        }
         break;
       }
 
@@ -387,7 +611,9 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
         if (bestScent.ageSec < 180) {
           dog.activeHareId = bestScent.hareId;
           transitionDogMode(dog, 'YLOSOTTO', timeSec, onEvent, `${dog.traits.name} osui aivan tuoreelle jäljelle.`);
-          onStats?.('JUMP');
+          if (animalById.get(bestScent.hareId)?.profile.species !== 'SUPIKOIRA') {
+            onStats?.('JUMP');
+          }
         } else {
           dog.activeHareId = null;
           transitionDogMode(
@@ -435,8 +661,10 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
         dog.activeHareId = visualFlushHare.profile.id;
         dog.lastStrongScentPos = { ...visualFlushHare.pos };
         dog.lastStrongScentTimeSec = timeSec;
-        transitionDogMode(dog, 'YLOSOTTO', timeSec, onEvent, `${dog.traits.name} nosti jäniksen makuulta!`);
-        onStats?.('JUMP');
+        transitionDogMode(dog, 'YLOSOTTO', timeSec, onEvent, `${dog.traits.name} nosti riistan makuulta!`);
+        if (visualFlushHare.profile.species !== 'SUPIKOIRA') {
+          onStats?.('JUMP');
+        }
         break;
       }
 
@@ -451,7 +679,7 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
           'AJO',
           timeSec,
           onEvent,
-          `${dog.traits.name} sai ajetun jäniksen jäljen alle 5 min iässä ja jatkoi ajohaukkua.`
+          `${dog.traits.name} sai ajetun riistan jäljen alle 5 min iässä ja jatkoi ajohaukkua.`
         );
         dog.barkTimerSec = 0;
         break;
@@ -462,8 +690,10 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
         dog.activeHareId = bestScent.hareId;
         dog.lastStrongScentPos = { x: bestScent.x, y: bestScent.y };
         dog.lastStrongScentTimeSec = timeSec;
-        transitionDogMode(dog, 'YLOSOTTO', timeSec, onEvent, `${dog.traits.name} otti kuuman jäljen ja nosti jäniksen.`);
-        onStats?.('JUMP');
+        transitionDogMode(dog, 'YLOSOTTO', timeSec, onEvent, `${dog.traits.name} otti kuuman jäljen ja nosti riistan.`);
+        if (animalById.get(bestScent.hareId)?.profile.species !== 'SUPIKOIRA') {
+          onStats?.('JUMP');
+        }
         break;
       }
 
@@ -583,14 +813,33 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
 
     case 'AJO': {
       if (visualFlushHare) {
-        dog.activeHareId = visualFlushHare.profile.id;
+        if (
+          dog.activeHareId &&
+          dog.activeHareId !== visualFlushHare.profile.id &&
+          visualFlushHare.profile.species === 'KETTU' &&
+          peto >= 0.68
+        ) {
+          onEvent?.('KOIRA', `${dog.traits.name} vaihtoi kesken ajon ketun jäljelle!`, true);
+          dog.activeHareId = visualFlushHare.profile.id;
+        } else if (!dog.activeHareId) {
+          dog.activeHareId = visualFlushHare.profile.id;
+        }
         dog.lastStrongScentPos = { ...visualFlushHare.pos };
         dog.lastStrongScentTimeSec = timeSec;
       }
 
       if (bestScent && bestScent.effectiveStrength >= minDetectThreshold) {
+        const bestAnimal = animalById.get(bestScent.hareId);
         if (!dog.activeHareId) {
           dog.activeHareId = bestScent.hareId;
+        } else if (
+          dog.activeHareId !== bestScent.hareId &&
+          bestAnimal?.profile.species === 'KETTU' &&
+          peto >= 0.68 &&
+          bestScent.ageSec < 160
+        ) {
+          dog.activeHareId = bestScent.hareId;
+          onEvent?.('KOIRA', `${dog.traits.name} vaihtoi kesken ajon ketun jäljelle!`, true);
         }
         dog.currentTarget = { x: bestScent.x, y: bestScent.y };
         dog.lastStrongScentPos = { x: bestScent.x, y: bestScent.y };
@@ -1027,5 +1276,7 @@ export function getDogModeNameFi(mode: DogStateMode): string {
       return 'Haun jatkaminen';
     case 'PALUU':
       return 'Paluu';
+    case 'SEISONTAHAUKKU':
+      return 'Seisontahaukku';
   }
 }

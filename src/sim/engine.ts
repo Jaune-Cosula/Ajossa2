@@ -413,7 +413,7 @@ export class SimulationEngine {
         onEvent: (cat, msg, devOnly) => this.addLog(cat, msg, devOnly),
       });
 
-      // Tarkista näkeekö metsästäjä jäniksen tai löytääkö lyyhistyneen haavakon
+      // Tarkista näkeekö metsästäjä riistan tai löytääkö lyyhistyneen haavakon
       if (!h.isHarvested && h.isWounded && h.isCollapsed) {
         const distToHunter = Math.hypot(h.pos.x - this.hunter.pos.x, h.pos.y - this.hunter.pos.y);
         if (distToHunter <= 14) {
@@ -423,9 +423,15 @@ export class SimulationEngine {
             this.dog.mode === 'KYTKETTYNA' ||
             Math.hypot(this.dog.pos.x - h.pos.x, this.dog.pos.y - h.pos.y) <= 30;
           this.stats.harvestedCount++;
+          const spGenFi =
+            h.profile.species === 'KETTU'
+              ? 'ketun'
+              : h.profile.species === 'SUPIKOIRA'
+              ? 'supikoiran'
+              : 'jäniksen';
           this.addLog(
             'HAVAINTO',
-            `Löysit haavoittuneen jäniksen (${h.profile.nameFi}) tiheiköstä ja saalis varmistui.`,
+            `Löysit haavoittuneen ${spGenFi} (${h.profile.nameFi}) tiheiköstä ja saalis varmistui.`,
             false
           );
           this.markers.push({
@@ -479,6 +485,21 @@ export class SimulationEngine {
         if (kind === 'LOSS_START') this.stats.lossesCount++;
         if (kind === 'LOSS_SOLVED' && dur !== undefined) {
           this.stats.solvedLossesCount++;
+        }
+      },
+      onRaccoonDogGrabbed: (animal, byArrival) => {
+        this.stats.harvestedCount++;
+        this.stats.cleanKillsCount++;
+        this.markers.push({
+          id: `supi-grab-${Math.round(this.timeSec)}-${animal.profile.id}`,
+          label: byArrival ? 'Supikoira (koira lopetti)' : 'Supikoira (koira otti kiinni)',
+          kind: 'MERKINTA',
+          pos: { ...animal.pos },
+          createdAtSec: this.timeSec,
+          note: animal.profile.nameFi,
+        });
+        if (!byArrival) {
+          this.addLog('KOIRA', `${this.dog.traits.name} otti supikoiran kiinni ja jatkoi hakua.`, false);
         }
       },
     });
@@ -584,11 +605,12 @@ export class SimulationEngine {
   }
 
   private checkHunterHareSighting(hare: HareState): void {
+    if (hare.behavior === 'LUOLASSA') return;
     const d = Math.hypot(hare.pos.x - this.hunter.pos.x, hare.pos.y - this.hunter.pos.y);
     const hunterSightBase = 72; // metsästäjän perusnäköetäisyys maastossa
     const hareTerrain = this.map.getPropertiesAt(hare.pos.x, hare.pos.y);
     const hunterTerrain = this.map.getPropertiesAt(this.hunter.pos.x, this.hunter.pos.y);
-    // Näköyhteys riippuu sekä jäniksen että metsästäjän maastosta sekä päivänvalosta
+    // Näköyhteys riippuu sekä riistan että metsästäjän maastosta sekä päivänvalosta
     const visFactor = Math.min(hareTerrain.visibilityMult, (hareTerrain.visibilityMult + hunterTerrain.visibilityMult) * 0.6);
     const movingBonus = hare.speedMs > 1.0 ? 1.25 : 0.45;
     const effectiveRange = hunterSightBase * visFactor * movingBonus;
@@ -597,7 +619,22 @@ export class SimulationEngine {
       hare.lastSightedSec = this.timeSec;
       hare.sightingsCount++;
       this.stats.hareSightingsCount++;
-      const speciesNameFi = hare.profile.species === 'RUSAKKO' ? 'Rusakko' : 'Metsäjänis';
+      const speciesNameFi =
+        hare.profile.species === 'RUSAKKO'
+          ? 'Rusakko'
+          : hare.profile.species === 'KETTU'
+          ? 'Kettu'
+          : hare.profile.species === 'SUPIKOIRA'
+          ? 'Supikoira'
+          : 'Metsäjänis';
+      const markerLabelFi =
+        hare.profile.species === 'RUSAKKO'
+          ? 'Rusakkohavainto'
+          : hare.profile.species === 'KETTU'
+          ? 'Kettuhavainto'
+          : hare.profile.species === 'SUPIKOIRA'
+          ? 'Supikoirahavainto'
+          : 'Jänishavainto';
       this.addLog(
         'HAVAINTO',
         `Näköhavainto! ${speciesNameFi} ylitti maastokohdan ${Math.round(d)} metrin päässä.`,
@@ -605,7 +642,7 @@ export class SimulationEngine {
       );
       this.markers.push({
         id: `sight-${Math.round(this.timeSec)}`,
-        label: hare.profile.species === 'RUSAKKO' ? 'Rusakkohavainto' : 'Jänishavainto',
+        label: markerLabelFi,
         kind: 'MERKINTA',
         pos: { ...hare.pos },
         createdAtSec: this.timeSec,
@@ -724,7 +761,7 @@ export class SimulationEngine {
   private updateHuntingEncounters(): void {
     if (this.activeEncounter) {
       const hare = this.hares.find((h) => h.profile.id === this.activeEncounter?.hareId);
-      if (!hare || hare.isHarvested) {
+      if (!hare || hare.isHarvested || hare.behavior === 'SEISONNASSA' || hare.behavior === 'LUOLASSA') {
         this.activeEncounter = null;
         return;
       }
@@ -732,7 +769,13 @@ export class SimulationEngine {
       const elapsed = this.timeSec - this.activeEncounter.startedAtSec;
       if (m.distanceM > 56 || elapsed > 8.0) {
         hare.lastEncounterSec = this.timeSec;
-        this.addLog('HAVAINTO', 'Tilanne meni ohi — jänis katosi näkyvistä.', false);
+        const missedSubjectFi =
+          hare.profile.species === 'KETTU'
+            ? 'kettu'
+            : hare.profile.species === 'SUPIKOIRA'
+            ? 'supikoira'
+            : 'jänis';
+        this.addLog('HAVAINTO', `Tilanne meni ohi — ${missedSubjectFi} katosi näkyvistä.`, false);
         this.activeEncounter = null;
         return;
       }
@@ -773,12 +816,19 @@ export class SimulationEngine {
 
     for (const h of this.hares) {
       if (h.isHarvested || h.isCollapsed) continue;
-      if (h.behavior === 'MAKUULLA') continue;
+      if (h.behavior === 'MAKUULLA' || h.behavior === 'SEISONNASSA' || h.behavior === 'LUOLASSA') continue;
       if (this.timeSec - h.lastEncounterSec <= 20) continue;
 
       const m = this.computeEncounterMetrics(h);
       if (m.distanceM <= Math.min(52, m.effectiveSightRange)) {
-        const speciesNameFi = h.profile.species === 'RUSAKKO' ? 'Rusakko' : 'Metsäjänis';
+        const speciesNameFi =
+          h.profile.species === 'RUSAKKO'
+            ? 'Rusakko'
+            : h.profile.species === 'KETTU'
+            ? 'Kettu'
+            : h.profile.species === 'SUPIKOIRA'
+            ? 'Supikoira'
+            : 'Metsäjänis';
         this.activeEncounter = {
           id: `enc-${Math.round(this.timeSec * 10)}-${h.profile.id}`,
           hareId: h.profile.id,
@@ -832,7 +882,13 @@ export class SimulationEngine {
           this.dog.mode = 'PALUU';
           this.dog.currentTarget = null;
           this.dog.speedMs = 0;
-          this.addLog('KOIRA', `${this.dog.traits.name} löysi haavoittuneen jäniksen ja saalis varmistui!`, false);
+          const spGenFi =
+            h.profile.species === 'KETTU'
+              ? 'ketun'
+              : h.profile.species === 'SUPIKOIRA'
+              ? 'supikoiran'
+              : 'jäniksen';
+          this.addLog('KOIRA', `${this.dog.traits.name} löysi haavoittuneen ${spGenFi} ja saalis varmistui!`, false);
           this.markers.push({
             id: `dog-recover-${Math.round(this.timeSec)}`,
             label: 'Kaato (koira löysi)',
@@ -877,7 +933,21 @@ export class SimulationEngine {
     this.stats.shotsFired++;
     this.audioCallbacks.onShot?.(outcome);
 
-    const speciesLowerFi = hare.profile.species === 'RUSAKKO' ? 'rusakko' : 'metsäjänis';
+    const speciesLowerFi =
+      hare.profile.species === 'RUSAKKO'
+        ? 'rusakko'
+        : hare.profile.species === 'KETTU'
+        ? 'kettu'
+        : hare.profile.species === 'SUPIKOIRA'
+        ? 'supikoira'
+        : 'metsäjänis';
+    const speciesCapFi =
+      hare.profile.species === 'KETTU'
+        ? 'Kettu'
+        : hare.profile.species === 'SUPIKOIRA'
+        ? 'Supikoira'
+        : 'Jänis';
+
     let messageFi = '';
     if (outcome === 'KAATO') {
       if (!hare.isWounded) {
@@ -901,17 +971,17 @@ export class SimulationEngine {
       hare.lastFlushTimeSec = this.timeSec;
       hare.lastEncounterSec = this.timeSec;
       hare.stress = 1;
-      messageFi = `Haavakko (${Math.round(dist)} m)! Jänis sai osuman ja pakeni tiheikköön.`;
+      messageFi = `Haavakko (${Math.round(dist)} m)! ${speciesCapFi} sai osuman ja pakeni tiheikköön.`;
     } else {
       hare.behavior = 'PAKO_AJO';
       hare.lastFlushTimeSec = this.timeSec;
       hare.lastEncounterSec = this.timeSec;
       hare.stress = 1;
       hare.energy = Math.max(0.5, hare.energy);
-      messageFi = `Ohilaukaus (${Math.round(dist)} m)! Jänis säikähti ja pakeni kovaa vauhtia.`;
+      messageFi = `Ohilaukaus (${Math.round(dist)} m)! ${speciesCapFi} säikähti ja pakeni kovaa vauhtia.`;
     }
 
-    // Lähialueen jänikset kuulevat laukauksen
+    // Lähialueen eläimet kuulevat laukauksen
     for (const other of this.hares) {
       if (other.isHarvested || other.profile.id === hare.profile.id) continue;
       const d = Math.hypot(other.pos.x - this.hunter.pos.x, other.pos.y - this.hunter.pos.y);
@@ -951,8 +1021,78 @@ export class SimulationEngine {
     if (hare) {
       hare.lastEncounterSec = this.timeSec;
     }
-    this.addLog('HAVAINTO', 'Annoit jäniksen mennä ampumatta.', false);
+    const passSubject =
+      hare?.profile.species === 'KETTU'
+        ? 'ketun'
+        : hare?.profile.species === 'SUPIKOIRA'
+        ? 'supikoiran'
+        : 'jäniksen';
+    this.addLog('HAVAINTO', `Annoit ${passSubject} mennä ampumatta.`, false);
     this.activeEncounter = null;
+  }
+
+  getBayedRaccoonDogForHunter(): HareState | null {
+    for (const h of this.hares) {
+      if (h.isHarvested || h.profile.species !== 'SUPIKOIRA' || h.behavior !== 'SEISONNASSA') continue;
+      if (!h.bayedByDog && this.dog.bayedAnimalId !== h.profile.id) continue;
+      const d = Math.hypot(h.pos.x - this.hunter.pos.x, h.pos.y - this.hunter.pos.y);
+      if (d <= 28) {
+        return h;
+      }
+    }
+    return null;
+  }
+
+  dispatchRaccoonDog(animalId?: string): ShotRecord | null {
+    if (this.isDayEnded) return null;
+    const target = animalId
+      ? this.hares.find((h) => h.profile.id === animalId && !h.isHarvested && h.profile.species === 'SUPIKOIRA')
+      : this.getBayedRaccoonDogForHunter();
+    if (!target) return null;
+
+    const dist = Math.hypot(target.pos.x - this.hunter.pos.x, target.pos.y - this.hunter.pos.y);
+    if (dist > 28) return null;
+
+    target.isHarvested = true;
+    target.harvestedAtSec = this.timeSec;
+    target.dogVerifiedHarvest = true;
+    target.bayedByDog = false;
+    target.speedMs = 0;
+
+    this.stats.shotsFired++;
+    this.stats.cleanKillsCount++;
+    this.stats.harvestedCount++;
+    this.audioCallbacks.onShot?.('KAATO');
+
+    if (this.dog.bayedAnimalId === target.profile.id) {
+      this.dog.bayedAnimalId = null;
+      this.dog.activeHareId = null;
+      if (this.dog.mode === 'SEISONTAHAUKKU') {
+        this.dog.mode = 'HAUN_JATKAMINEN';
+        this.dog.currentTarget = null;
+      }
+    }
+
+    const messageFi = 'Lopetit seisontahaukussa olleen supikoiran. Koira vapautui jatkamaan hakua.';
+    const record: ShotRecord = {
+      id: `dispatch-${Math.round(this.timeSec * 10)}-${this.stats.shotsFired}`,
+      timeSec: this.timeSec,
+      pos: { ...target.pos },
+      distanceM: Math.round(dist),
+      outcome: 'KAATO',
+      messageFi,
+    };
+    this.shotRecords.push(record);
+    this.markers.push({
+      id: record.id,
+      label: 'Kaato (supikoira)',
+      kind: 'MERKINTA',
+      pos: { ...target.pos },
+      createdAtSec: this.timeSec,
+      note: `${Math.round(dist)} m`,
+    });
+    this.addLog('HAVAINTO', messageFi, false);
+    return record;
   }
 
   // --- Pelaajan komennot ---
@@ -1106,10 +1246,11 @@ export class SimulationEngine {
   getVisibleHaresForHunter(): HareState[] {
     const visible: HareState[] = [];
     for (const h of this.hares) {
-      if (h.isHarvested) continue;
+      if (h.isHarvested || h.behavior === 'LUOLASSA') continue;
       const d = Math.hypot(h.pos.x - this.hunter.pos.x, h.pos.y - this.hunter.pos.y);
       const hareTerrain = this.map.getPropertiesAt(h.pos.x, h.pos.y);
-      const range = 72 * hareTerrain.visibilityMult * (h.speedMs > 1.0 ? 1.25 : 0.45);
+      const baseRange = 72 * hareTerrain.visibilityMult * (h.speedMs > 1.0 ? 1.25 : 0.45);
+      const range = h.behavior === 'SEISONNASSA' ? Math.max(28, baseRange) : baseRange;
       if (d <= range) {
         visible.push(h);
       }
@@ -1119,10 +1260,16 @@ export class SimulationEngine {
 
   getDaySummary(): DaySummary {
     const mountainHaresHarvested = this.hares.filter(
-      (h) => h.isHarvested && h.profile.species !== 'RUSAKKO'
+      (h) => h.isHarvested && (h.profile.species === 'METSAJANIS' || !h.profile.species)
     ).length;
     const europeanHaresHarvested = this.hares.filter(
       (h) => h.isHarvested && h.profile.species === 'RUSAKKO'
+    ).length;
+    const foxesHarvested = this.hares.filter(
+      (h) => h.isHarvested && h.profile.species === 'KETTU'
+    ).length;
+    const raccoonDogsDispatched = this.hares.filter(
+      (h) => h.isHarvested && h.profile.species === 'SUPIKOIRA'
     ).length;
 
     return {
@@ -1149,6 +1296,8 @@ export class SimulationEngine {
       harvestedCount: this.stats.harvestedCount,
       mountainHaresHarvested,
       europeanHaresHarvested,
+      foxesHarvested,
+      raccoonDogsDispatched,
       dogFinalFatigue: this.dog.fatigue,
       totalBarks: this.dog.barksTotal,
     };

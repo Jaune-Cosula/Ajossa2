@@ -10,6 +10,7 @@ interface DaySummaryModalProps {
   improvementsFi?: string[];
   tooShortForProgression?: boolean;
   isTestScenario?: boolean;
+  isUnofficial?: boolean;
   onInspectRoutes: () => void;
   onNewDay: () => void;
 }
@@ -20,6 +21,7 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
   improvementsFi = [],
   tooShortForProgression = false,
   isTestScenario = false,
+  isUnofficial = false,
   onInspectRoutes,
   onNewDay,
 }) => {
@@ -50,14 +52,19 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
       value: (() => {
         const mtn = summary.mountainHaresHarvested ?? 0;
         const eur = summary.europeanHaresHarvested ?? 0;
+        const fox = summary.foxesHarvested ?? 0;
+        const supi = summary.raccoonDogsDispatched ?? 0;
         const base =
           summary.woundedCount > 0
             ? t.summaryHarvestBreakdown(summary.harvestedCount, summary.cleanKillsCount, summary.woundedCount)
             : t.pcsUnit(summary.harvestedCount);
-        if (summary.harvestedCount > 0 && (mtn > 0 || eur > 0)) {
-          return `${base} · ${t.summarySpeciesBreakdown(mtn, eur)}`;
-        }
-        return base;
+        const withSpecies =
+          summary.harvestedCount > 0 && (mtn > 0 || eur > 0 || fox > 0 || supi > 0)
+            ? `${base} · ${t.summarySpeciesBreakdown(mtn, eur, fox, supi)}`
+            : base;
+        return isUnofficial && summary.harvestedCount > 0
+          ? `${withSpecies} (${t.unofficialBadge.toLowerCase()})`
+          : withSpecies;
       })(),
     },
     { label: t.summaryTotalBarks, value: t.summaryTotalBarksVal(summary.totalBarks) },
@@ -93,6 +100,10 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
             {isTestScenario ? (
               <p className="mt-1 text-[#5A655E]">
                 {t.progressionTestNotice}
+              </p>
+            ) : isUnofficial ? (
+              <p className="mt-1 text-[#92400E]">
+                {t.progressionUnofficialNotice}
               </p>
             ) : tooShortForProgression ? (
               <p className="mt-1 text-[#5A655E]">

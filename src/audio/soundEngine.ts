@@ -114,14 +114,18 @@ export class SoundEngine {
     }
 
     // Synteettinen suomenajokoiran kaksois-/yksittäishaukku (formantti + rintaääni)
-    const isDouble = mode === 'AJO' && Math.random() < 0.42;
+    const isDouble =
+      (mode === 'AJO' && Math.random() < 0.42) || (mode === 'SEISONTAHAUKKU' && Math.random() < 0.55);
     const count = isDouble ? 2 : 1;
 
     for (let i = 0; i < count; i++) {
       const t0 = now + i * (0.17 + Math.random() * 0.05);
-      const dur = mode === 'YLOSOTTO' ? 0.11 + Math.random() * 0.03 : 0.14 + Math.random() * 0.05;
+      const dur =
+        mode === 'YLOSOTTO' || mode === 'SEISONTAHAUKKU'
+          ? 0.11 + Math.random() * 0.03
+          : 0.14 + Math.random() * 0.05;
       const baseFreq =
-        (mode === 'YLOSOTTO' ? 285 : mode === 'HUKKATYOSKENTELY' ? 235 : 255) +
+        (mode === 'YLOSOTTO' ? 285 : mode === 'SEISONTAHAUKKU' ? 270 : mode === 'HUKKATYOSKENTELY' ? 235 : 255) +
         (Math.random() - 0.5) * 32;
 
       const osc1 = this.ctx.createOscillator();

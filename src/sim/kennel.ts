@@ -124,6 +124,7 @@ export function createYoungTraineeDog(existingNames: readonly string[]): KennelD
     tottelevaisuus: r(0.34, 0.54),
     yhteydenpito: r(0.38, 0.58),
     kestavyys: r(0.62, 0.78),
+    petoverisyys: r(0.18, 0.85),
   };
 
   return createKennelDogFromTraits(traits, traits.id);
@@ -222,6 +223,16 @@ export function describeDogSkills(traits: DogTraits): VerbalSkillItem[] {
       ? 'Kuulee kutsun hausta, ajossa itsepäinen'
       : 'Vahvatahtoinen ja itsepäinen';
 
+  const peto = traits.petoverisyys ?? 0.45;
+  const predatorRating =
+    peto >= 0.68
+      ? 'Korkea, syttyy ketulle ja supille'
+      : peto >= 0.40
+      ? 'Kohtalainen, pysäyttää supin'
+      : peto >= 0.18
+      ? 'Vähäinen, keskittyy lähinnä jänikseen'
+      : 'Erittäin pieni, ohittaa pedotkin';
+
   return [
     { key: 'search', labelFi: 'Haku', ratingFi: searchRating },
     { key: 'nose', labelFi: 'Yöjälki ja vainu', ratingFi: noseRating },
@@ -232,6 +243,7 @@ export function describeDogSkills(traits: DogTraits): VerbalSkillItem[] {
     { key: 'loss', labelFi: 'Hukkatyöskentely', ratingFi: lossRating },
     { key: 'grit', labelFi: 'Sitkeys ja into', ratingFi: gritRating },
     { key: 'obedience', labelFi: 'Tottelevaisuus', ratingFi: obedienceRating },
+    { key: 'predator', labelFi: 'Petoverisyys', ratingFi: predatorRating },
   ];
 }
 
@@ -282,10 +294,12 @@ function roll1d100Upgrade(
 export function recordHuntDayForKennelDog(
   kennelDog: KennelDog,
   summary: DaySummary,
-  rollFn: () => number = Math.random
+  optionsOrRollFn: (() => number) | { rollFn?: () => number; isUnofficial?: boolean } = Math.random
 ): { updatedDog: KennelDog; entry: HuntLogEntry; improvementsFi: string[]; tooShortForProgression: boolean } {
+  const rollFn = typeof optionsOrRollFn === 'function' ? optionsOrRollFn : (optionsOrRollFn.rollFn ?? Math.random);
+  const isUnofficial = typeof optionsOrRollFn === 'function' ? false : Boolean(optionsOrRollFn.isUnofficial);
   const durationSec = Math.max(0, summary.endTimeSec - summary.startTimeSec);
-  const hadRealWork = durationSec >= 60 && summary.dogDistanceM >= 80;
+  const hadRealWork = !isUnofficial && durationSec >= 60 && summary.dogDistanceM >= 80;
 
   const nextTraits: DogTraits = { ...kennelDog.traits };
   const improvementsFi: string[] = [];
@@ -419,28 +433,36 @@ export function recordHuntDayForKennelDog(
     lossesCount: summary.lossesCount,
     solvedLossesCount: summary.solvedLossesCount,
     shotsFired: summary.shotsFired,
-    harvestedCount: summary.harvestedCount,
-    cleanKillsCount: summary.cleanKillsCount,
-    woundedCount: summary.woundedCount,
+    harvestedCount: isUnofficial ? 0 : summary.harvestedCount,
+    cleanKillsCount: isUnofficial ? 0 : summary.cleanKillsCount,
+    woundedCount: isUnofficial ? 0 : summary.woundedCount,
+    foxesHarvested: isUnofficial ? 0 : (summary.foxesHarvested ?? 0),
+    raccoonDogsDispatched: isUnofficial ? 0 : (summary.raccoonDogsDispatched ?? 0),
     totalBarks: summary.totalBarks,
     improvementsFi,
+    isUnofficial: isUnofficial || undefined,
   };
 
-  const updatedDog: KennelDog = {
-    ...kennelDog,
-    traits: nextTraits,
-    huntsCount: kennelDog.huntsCount + 1,
-    totalDriveTimeSec: kennelDog.totalDriveTimeSec + summary.driveTimeSec,
-    totalBarkingDriveTimeSec: kennelDog.totalBarkingDriveTimeSec + summary.barkingDriveTimeSec,
-    totalHarvested: kennelDog.totalHarvested + summary.harvestedCount,
-    totalDistanceM: kennelDog.totalDistanceM + summary.dogDistanceM,
-    history: [entry, ...kennelDog.history].slice(0, 60),
-  };
+  const updatedDog: KennelDog = isUnofficial
+    ? {
+        ...kennelDog,
+        history: [entry, ...kennelDog.history].slice(0, 60),
+      }
+    : {
+        ...kennelDog,
+        traits: nextTraits,
+        huntsCount: kennelDog.huntsCount + 1,
+        totalDriveTimeSec: kennelDog.totalDriveTimeSec + summary.driveTimeSec,
+        totalBarkingDriveTimeSec: kennelDog.totalBarkingDriveTimeSec + summary.barkingDriveTimeSec,
+        totalHarvested: kennelDog.totalHarvested + summary.harvestedCount,
+        totalDistanceM: kennelDog.totalDistanceM + summary.dogDistanceM,
+        history: [entry, ...kennelDog.history].slice(0, 60),
+      };
 
   return {
     updatedDog,
     entry,
     improvementsFi,
-    tooShortForProgression: !hadRealWork,
+    tooShortForProgression: !isUnofficial && !hadRealWork,
   };
 }

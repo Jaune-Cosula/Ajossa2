@@ -110,6 +110,10 @@ export const DeveloperPanel: React.FC<DeveloperPanelProps> = ({
                   className={`ml-1.5 rounded px-1 py-0.5 text-[10px] font-medium ${
                     h.profile.species === 'RUSAKKO'
                       ? 'bg-[#FEF3C7] text-[#92400E]'
+                      : h.profile.species === 'KETTU'
+                      ? 'bg-[#FFEDD5] text-[#9A3412]'
+                      : h.profile.species === 'SUPIKOIRA'
+                      ? 'bg-[#E2E8F0] text-[#334155]'
                       : 'bg-[#EDE9FE] text-[#5B21B6]'
                   }`}
                 >

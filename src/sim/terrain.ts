@@ -41,6 +41,12 @@ export interface NamedPlace {
   pos: Vec2;
 }
 
+export interface DenSite {
+  id: string;
+  kindFi: 'Pesäluola' | 'Louhikko' | 'Ladon alus' | 'Rumpu';
+  pos: Vec2;
+}
+
 /**
  * Koko 3 × 3 km suomalainen metsästysalue.
  * Suunniteltu modulaariseksi, jotta uusia karttoja tai proseduraalisia generaattoreita voidaan lisätä helposti.
@@ -59,6 +65,7 @@ export class WorldMap {
   readonly paths: PolylineFeature[] = [];
   readonly ditches: PolylineFeature[] = [];
   readonly places: NamedPlace[] = [];
+  readonly denSites: DenSite[] = [];
 
   constructor(seed: number, presetId: MapPresetId = 'salokangas') {
     this.seed = seed;
@@ -238,6 +245,15 @@ export class WorldMap {
       { name: 'Ristisalo', kind: 'ALUE', pos: { x: 1680, y: 2320 } },
       { name: 'Alapelto', kind: 'PELTO', pos: fieldSpots[0] },
       { name: 'Koivupelto', kind: 'PELTO', pos: fieldSpots[1] }
+    );
+
+    // 9. Ketun ja pienpetojen luontaiset suojaluolat, louhikot ja tierummut
+    this.denSites.push(
+      { id: 'den-s1', kindFi: 'Louhikko', pos: this.clampToWorld({ x: 2140 + rng.range(-70, 70), y: 1210 + rng.range(-70, 70) }, 160) },
+      { id: 'den-s2', kindFi: 'Pesäluola', pos: this.clampToWorld({ x: 780 + rng.range(-80, 80), y: 760 + rng.range(-80, 80) }, 160) },
+      { id: 'den-s3', kindFi: 'Pesäluola', pos: this.clampToWorld({ x: 1640 + rng.range(-90, 90), y: 2290 + rng.range(-90, 90) }, 160) },
+      { id: 'den-s4', kindFi: 'Louhikko', pos: this.clampToWorld({ x: 1090 + rng.range(-70, 70), y: 1590 + rng.range(-70, 70) }, 160) },
+      { id: 'den-s5', kindFi: 'Rumpu', pos: this.clampToWorld({ x: road1[3].x + rng.range(-30, 30), y: road1[3].y + rng.range(-30, 30) }, 160) }
     );
   }
 
@@ -474,6 +490,15 @@ export class WorldMap {
       { name: 'Pahkakuusikko', kind: 'ALUE', pos: { x: 480, y: 660 } },
       { name: 'Korvenlaita', kind: 'KANGAS', pos: { x: 2380, y: 520 } },
       { name: 'Takametsä', kind: 'ALUE', pos: { x: 1240, y: 2540 } }
+    );
+
+    // 9. Peltojen reunojen ladonaluset, tierummut ja metsäsaarekkeiden louhikot
+    this.denSites.push(
+      { id: 'den-p1', kindFi: 'Ladon alus', pos: this.clampToWorld({ x: parcels[2].cx + 185, y: parcels[2].cy + 40 }, 160) },
+      { id: 'den-p2', kindFi: 'Ladon alus', pos: this.clampToWorld({ x: parcels[0].cx - 170, y: parcels[0].cy - 55 }, 160) },
+      { id: 'den-p3', kindFi: 'Louhikko', pos: this.clampToWorld({ x: coverIslands[1].x + rng.range(-30, 30), y: coverIslands[1].y + rng.range(-30, 30) }, 160) },
+      { id: 'den-p4', kindFi: 'Pesäluola', pos: this.clampToWorld({ x: 520 + rng.range(-70, 70), y: 710 + rng.range(-70, 70) }, 160) },
+      { id: 'den-p5', kindFi: 'Rumpu', pos: this.clampToWorld({ x: jx2 + rng.range(-25, 25), y: jy2 + rng.range(-25, 25) }, 160) }
     );
   }
 
