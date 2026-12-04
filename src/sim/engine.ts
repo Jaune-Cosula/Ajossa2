@@ -767,7 +767,7 @@ export class SimulationEngine {
       }
       const m = this.computeEncounterMetrics(hare);
       const elapsed = this.timeSec - this.activeEncounter.startedAtSec;
-      if (m.distanceM > 56 || elapsed > 8.0) {
+      if (m.distanceM > 56) {
         hare.lastEncounterSec = this.timeSec;
         const missedSubjectFi =
           hare.profile.species === 'KETTU'
@@ -775,7 +775,7 @@ export class SimulationEngine {
             : hare.profile.species === 'SUPIKOIRA'
             ? 'supikoira'
             : 'jänis';
-        this.addLog('HAVAINTO', `Tilanne meni ohi — ${missedSubjectFi} katosi näkyvistä.`, false);
+        this.addLog('HAVAINTO', `Tilanne meni ohi — ${missedSubjectFi} etääntyi ampumaetäisyyden ulkopuolelle.`, false);
         this.activeEncounter = null;
         return;
       }
@@ -802,9 +802,9 @@ export class SimulationEngine {
         const clean = m.cleanChance;
         const movingAway = m.distanceM > minDistanceM + 1.1;
         const primeShot = clean >= 0.70 && m.distanceM <= 25;
-        const goodWindowShot = clean >= 0.50 && m.distanceM <= 31 && (movingAway || elapsed >= 2.2);
-        const closingChanceShot = elapsed >= 5.5 && clean >= 0.36 && m.distanceM <= 35;
-        if (primeShot || goodWindowShot || closingChanceShot) {
+        const goodWindowShot = clean >= 0.50 && m.distanceM <= 31 && (movingAway || elapsed >= 3.0);
+        const departingShot = movingAway && clean >= 0.38 && m.distanceM <= 37;
+        if (primeShot || goodWindowShot || departingShot) {
           const rec = this.fireShot(true);
           if (rec) {
             this.lastAutoShotRecord = rec;

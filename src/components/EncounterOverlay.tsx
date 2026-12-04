@@ -7,25 +7,18 @@ import { TERRAIN_TABLE } from '../sim/weather';
 
 interface EncounterOverlayProps {
   encounter: HuntingEncounter;
-  currentTimeSec: number;
   autoShootEnabled?: boolean;
   onShoot: () => void;
   onLetPass: () => void;
 }
 
-const ENCOUNTER_WINDOW_SEC = 8.0;
-
 export const EncounterOverlay: React.FC<EncounterOverlayProps> = ({
   encounter,
-  currentTimeSec,
   autoShootEnabled = false,
   onShoot,
   onLetPass,
 }) => {
   const { lang, t } = useI18n();
-  const elapsed = Math.max(0, currentTimeSec - encounter.startedAtSec);
-  const remaining = Math.max(0, ENCOUNTER_WINDOW_SEC - elapsed);
-  const progressPct = Math.max(0, Math.min(100, (remaining / ENCOUNTER_WINDOW_SEC) * 100));
 
   const coverLabel =
     encounter.coverFactor < 0.35
@@ -76,16 +69,9 @@ export const EncounterOverlay: React.FC<EncounterOverlayProps> = ({
               : t.encounterTitle}
           </h3>
         </div>
-        <span className="font-mono text-xs font-semibold tabular-nums text-[#78350F]">
-          {remaining.toFixed(1)} s
+        <span className="font-mono text-xs font-semibold tabular-nums text-[#4C5850]">
+          {Math.round(encounter.distanceM)} / 56 m
         </span>
-      </div>
-
-      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#E5E8E2]">
-        <div
-          className="h-full bg-[#B45309] transition-all duration-100"
-          style={{ width: `${progressPct}%` }}
-        />
       </div>
 
       <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">

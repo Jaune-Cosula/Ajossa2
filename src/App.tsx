@@ -972,7 +972,6 @@ export default function App() {
           {engine?.activeEncounter && !replayMode && !engine.isDayEnded && (
             <EncounterOverlay
               encounter={engine.activeEncounter}
-              currentTimeSec={engine.timeSec}
               autoShootEnabled={Boolean(params.autoShoot)}
               onShoot={() => {
                 soundRef.current?.init();
