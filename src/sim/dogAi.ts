@@ -418,10 +418,11 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
       break;
     }
     // Ilmavainulla toimiva koira voi saada tuulen alta suoran hajun makuulla olevasta riistasta
-    if (d <= airScentBase && (h.behavior === 'MAKUULLA' || h.behavior === 'VAROVAINEN')) {
+    if (d <= airScentBase * 1.35 && (h.behavior === 'MAKUULLA' || h.behavior === 'VAROVAINEN')) {
       const windToDog = Math.atan2(dog.pos.y - h.pos.y, dog.pos.x - h.pos.x);
       const windAlign = Math.cos(windToDog - weather.windDirRad);
-      const effectiveAirRange = airScentBase * (windAlign > 0.25 ? 1.15 : 0.65);
+      const supiAirBonus = hSp === 'SUPIKOIRA' ? 1.3 : 1.0;
+      const effectiveAirRange = airScentBase * (windAlign > 0.25 ? 1.15 : 0.65) * supiAirBonus;
       if (d <= effectiveAirRange) {
         visualFlushHare = h;
         break;
@@ -450,7 +451,8 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
     for (const h of hares) {
       if (h.isHarvested || h.profile.species !== 'SUPIKOIRA') continue;
       const distSupi = Math.hypot(h.pos.x - dog.pos.x, h.pos.y - dog.pos.y);
-      if (distSupi <= 14 && (h.behavior === 'PAKO_AJO' || h.behavior === 'MAKUULLA' || h.behavior === 'VAROVAINEN' || h.behavior === 'SEISONNASSA')) {
+      const bayTriggerDist = h.behavior === 'SEISONNASSA' ? 24 : 18;
+      if (distSupi <= bayTriggerDist && (h.behavior === 'PAKO_AJO' || h.behavior === 'MAKUULLA' || h.behavior === 'VAROVAINEN' || h.behavior === 'SEISONNASSA')) {
         if (peto >= 0.88 && rng.next() < 0.08) {
           h.isHarvested = true;
           h.harvestedAtSec = timeSec;
@@ -549,7 +551,8 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
         y: bayed.pos.y + Math.sin(dog.searchAngle) * orbitDist,
       });
       dog.currentTarget = targetPos;
-      moveDogToward(dog, targetPos, 1.35, dtSec, map);
+      const distToOrbit = Math.hypot(targetPos.x - dog.pos.x, targetPos.y - dog.pos.y);
+      moveDogToward(dog, targetPos, distToOrbit > 8 ? 3.4 : 1.35, dtSec, map);
       dog.heading = Math.atan2(bayed.pos.y - dog.pos.y, bayed.pos.x - dog.pos.x);
 
       // Tiheä paikallaan pysyvä seisontahaukku
@@ -740,9 +743,11 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
         dog.lastStrongScentPos = { x: bestScent.x, y: bestScent.y };
         dog.lastStrongScentTimeSec = timeSec;
 
-        // Jälkitarkka koira etenee yöjäljellä selvästi rauhallisemmin ja varmemmin (~4-6.5 km/h metsässä)
+        // Jälkitarkka koira etenee yöjäljellä rauhallisemmin, mutta vahvahajuisella supin jäljellä vauhdikkaammin
+        const isSupiNight = animalById.get(bestScent.hareId)?.profile.species === 'SUPIKOIRA';
         const trackBase = 1.25 + (1 - dog.traits.ajovarmuus) * 0.45 + dog.traits.ilmavainu * 0.42;
-        const workSpeed = Math.min(4.6, trackBase * props.dogSpeedMult * openSurge * fatigueFactor);
+        const supiNightMult = isSupiNight ? 1.24 : 1.0;
+        const workSpeed = Math.min(5.2, trackBase * supiNightMult * props.dogSpeedMult * openSurge * fatigueFactor);
         moveDogToward(dog, dog.currentTarget, workSpeed, dtSec, map);
 
         // Herättelyhaukku yöjäljellä riippuu haukkuherkkyydestä ja jäljen tuoreudesta
@@ -792,7 +797,12 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
         dog.currentTarget = { ...visualFlushHare.pos };
       }
 
-      const jumpSpeed = Math.min(5.8, (2.65 + dog.traits.ajonopeus * 0.95) * props.dogSpeedMult * openSurge * fatigueFactor);
+      const jumpAnimal = dog.activeHareId ? animalById.get(dog.activeHareId) : undefined;
+      const isSupiJump = jumpAnimal?.profile.species === 'SUPIKOIRA';
+      const jumpSpeed = Math.min(
+        isSupiJump ? 6.5 : 5.8,
+        (2.65 + dog.traits.ajonopeus * 0.95) * (isSupiJump ? 1.22 : 1.0) * props.dogSpeedMult * openSurge * fatigueFactor
+      );
       if (dog.currentTarget) {
         moveDogToward(dog, dog.currentTarget, jumpSpeed, dtSec, map);
       }
@@ -846,11 +856,15 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
         dog.lastStrongScentTimeSec = timeSec;
 
         // Metsässä ajovauhti yleensä 5-10 km/h; alussa lähellä jänistä nopeampi, ja tiellä/aukealla jopa ~20 km/h.
-        // Jälkitarkka koira hidastaa selvästi kun jänis saa etumatkaa.
+        // Jälkitarkka koira hidastaa kun jänis saa etumatkaa, mutta vahvahajuista supikoiraa koira ajaa kovempaa ja huolettomammin.
+        const isSupiTrail = bestAnimal?.profile.species === 'SUPIKOIRA';
         const freshness = Math.max(0, Math.min(1, 1 - bestScent.ageSec / 110));
-        const lagBase = 1.65 + dog.traits.ajonopeus * 0.65 - dog.traits.ajovarmuus * 0.30;
+        const cautionBrake = isSupiTrail ? 0 : dog.traits.ajovarmuus * 0.30;
+        const supiPaceMult = isSupiTrail ? 1.32 : 1.0;
+        const lagBase = 1.65 + dog.traits.ajonopeus * 0.65 - cautionBrake;
         const closeBoost = (0.75 + dog.traits.ajonopeus * 0.45) * Math.pow(freshness, 1.15);
-        const driveSpeed = Math.min(5.8, (lagBase + closeBoost) * props.dogSpeedMult * openSurge * fatigueFactor);
+        const maxDriveCap = isSupiTrail ? 6.6 : 5.8;
+        const driveSpeed = Math.min(maxDriveCap, (lagBase + closeBoost) * supiPaceMult * props.dogSpeedMult * openSurge * fatigueFactor);
         moveDogToward(dog, dog.currentTarget, driveSpeed, dtSec, map);
 
         // Ajohaukun tiheys riippuu jäljen tuoreudesta ja haukkuherkkyydestä.

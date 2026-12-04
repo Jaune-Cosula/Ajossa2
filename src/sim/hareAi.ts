@@ -377,7 +377,7 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
   if (!isNightPhase) {
     if (hare.behavior === 'SEISONNASSA') {
       // Supikoira pysyy seisontahaukussa niin kauan kuin uhka on lähistöllä; muuten hiipii pois
-      if (perceivedThreat && closestPerceivedDist < 65) {
+      if (perceivedThreat && closestPerceivedDist < 80) {
         hare.speedMs = 0;
       } else if (timeSec - hare.lastThreatTimeSec > 120) {
         hare.behavior = 'MAKUULLA';
@@ -489,11 +489,25 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
         }
       }
 
-      // Supikoira: ei pakene pitkään; jos metsästäjä tulee aivan lähelle ilman koiraa tai pitkä pako väsyttää, pysähtyy tiheikköön/seisontaan
-      if (isRaccoonDog && timeSec - hare.lastFlushTimeSec >= 35 && props.coverValue >= 0.52 && closestPerceivedDist < 24) {
-        hare.behavior = 'SEISONNASSA';
-        hare.speedMs = 0;
-        return;
+      // Supikoira: ei jaksa paeta pitkään; kun koira tai uhka pääsee kohtuu lähelle tai kunto loppuu, jää paikalleen seisontaan
+      if (isRaccoonDog) {
+        const elapsedFlight = timeSec - hare.lastFlushTimeSec;
+        const closeStopDist =
+          hare.energy < 0.42
+            ? 52
+            : props.coverValue >= 0.48
+            ? 44
+            : 36;
+        const stopClose = perceivedThreat && closestPerceivedDist <= closeStopDist && (elapsedFlight >= 10 || hare.energy < 0.65);
+        const stopExhausted =
+          perceivedThreat?.isDog &&
+          closestPerceivedDist <= 78 &&
+          (hare.energy <= 0.25 || elapsedFlight >= 75);
+        if (stopClose || stopExhausted) {
+          hare.behavior = 'SEISONNASSA';
+          hare.speedMs = 0;
+          return;
+        }
       }
 
       // Harkitse paluuperää vasta, kun jänis on juossut selvästi karkuun piilosta/edellisestä tempusta ja koira on takana etäällä
@@ -573,7 +587,7 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
     if (isEuropean) {
       snowSpeedMult = Math.max(0.56, 1.0 - weather.snowDepthCm * 0.025);
     } else if (isRaccoonDog) {
-      snowSpeedMult = Math.max(0.50, 1.0 - weather.snowDepthCm * 0.032);
+      snowSpeedMult = Math.max(0.42, 1.0 - weather.snowDepthCm * 0.038);
     } else if (isFox) {
       snowSpeedMult = Math.max(0.76, 1.0 - weather.snowDepthCm * 0.01);
     } else {
@@ -631,15 +645,22 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
     const urgency = Math.max(0, Math.min(1.0, 1.15 - threatDist / 260));
     let baseRun: number;
     if (isRaccoonDog) {
-      baseRun = 1.5 + Math.pow(urgency, 1.1) * 1.9; // Supikoira: hidas, koira saavuttaa nopeasti
+      baseRun = 0.95 + Math.pow(urgency, 1.05) * 1.40; // Supikoira: lyhyt alkupyrähdys ~2.3 m/s, hyytyy nopeasti
     } else if (isFox) {
       baseRun = 3.1 + Math.pow(urgency, 1.35) * 6.4; // Kettu: nopea ja pitkäaskelinen pako
     } else {
       baseRun = 2.0 + Math.pow(urgency, 1.45) * 6.2; // Jänis: ~2.0 - 8.2 m/s
     }
-    desiredSpeed = baseRun * props.hareSpeedMult * snowSpeedMult * speciesFlatSpeedBonus * (0.78 + 0.22 * hare.energy);
-    const snowFatigue = isEuropean && weather.snowDepthCm > 0 && !isPackedSurface ? 1.35 : isFox ? 0.72 : 1.0;
-    hare.energy = Math.max(0.2, hare.energy - dtSec * 0.0018 * urgency * snowFatigue);
+    const energyScale = isRaccoonDog ? 0.42 + 0.58 * hare.energy : 0.78 + 0.22 * hare.energy;
+    desiredSpeed = baseRun * props.hareSpeedMult * snowSpeedMult * speciesFlatSpeedBonus * energyScale;
+    const speciesFatigue = isRaccoonDog
+      ? 8.5
+      : isEuropean && weather.snowDepthCm > 0 && !isPackedSurface
+      ? 1.35
+      : isFox
+      ? 0.72
+      : 1.0;
+    hare.energy = Math.max(0.18, hare.energy - dtSec * 0.0018 * (isRaccoonDog ? 0.45 + urgency : urgency) * speciesFatigue);
 
     const targetingRoad = !isRaccoonDog && map.findNearestRoadPoint(hare.targetPos, 18, isEuropean || isFox) !== null;
     const arrivalDist = targetingRoad ? 12 : isFox ? 45 : 35;
@@ -671,7 +692,7 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
       hare.trailRecordTimer = 0;
       const terrain = map.getTerrainAt(hare.pos.x, hare.pos.y);
       const isFlight = hare.behavior === 'PAKO_AJO' || hare.behavior === 'PALUUPERA';
-      const speciesMult = isFox ? 1.15 : isRaccoonDog ? 1.25 : 1.0;
+      const speciesMult = isFox ? 1.15 : isRaccoonDog ? 1.75 : 1.0;
       scent.addNode(
         hare.profile.id,
         hare.pos.x,
