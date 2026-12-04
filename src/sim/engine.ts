@@ -604,18 +604,25 @@ export class SimulationEngine {
     }
   }
 
-  private checkHunterHareSighting(hare: HareState): void {
-    if (hare.behavior === 'LUOLASSA') return;
-    const d = Math.hypot(hare.pos.x - this.hunter.pos.x, hare.pos.y - this.hunter.pos.y);
-    const hunterSightBase = 72; // metsästäjän perusnäköetäisyys maastossa
+  private computeHunterSightRange(hare: HareState): number {
     const hareTerrain = this.map.getPropertiesAt(hare.pos.x, hare.pos.y);
     const hunterTerrain = this.map.getPropertiesAt(this.hunter.pos.x, this.hunter.pos.y);
     // Näköyhteys riippuu sekä riistan että metsästäjän maastosta sekä päivänvalosta
-    const visFactor = Math.min(hareTerrain.visibilityMult, (hareTerrain.visibilityMult + hunterTerrain.visibilityMult) * 0.6);
+    const visFactor = Math.min(
+      hareTerrain.visibilityMult,
+      (hareTerrain.visibilityMult + hunterTerrain.visibilityMult) * 0.6
+    );
     const movingBonus = hare.speedMs > 1.0 ? 1.25 : 0.45;
-    const effectiveRange = hunterSightBase * visFactor * movingBonus;
+    const baseRange = 72 * visFactor * movingBonus;
+    return hare.behavior === 'SEISONNASSA' ? Math.max(28, baseRange) : baseRange;
+  }
 
-    if (d <= effectiveRange && this.timeSec - hare.lastSightedSec > 45) {
+  private checkHunterHareSighting(hare: HareState): void {
+    if (hare.isHarvested || hare.behavior === 'LUOLASSA') return;
+    const d = Math.hypot(hare.pos.x - this.hunter.pos.x, hare.pos.y - this.hunter.pos.y);
+    const effectiveRange = this.computeHunterSightRange(hare);
+
+    if (d <= effectiveRange && this.timeSec - hare.lastSightedSec > 25) {
       hare.lastSightedSec = this.timeSec;
       hare.sightingsCount++;
       this.stats.hareSightingsCount++;
@@ -1248,9 +1255,7 @@ export class SimulationEngine {
     for (const h of this.hares) {
       if (h.isHarvested || h.behavior === 'LUOLASSA') continue;
       const d = Math.hypot(h.pos.x - this.hunter.pos.x, h.pos.y - this.hunter.pos.y);
-      const hareTerrain = this.map.getPropertiesAt(h.pos.x, h.pos.y);
-      const baseRange = 72 * hareTerrain.visibilityMult * (h.speedMs > 1.0 ? 1.25 : 0.45);
-      const range = h.behavior === 'SEISONNASSA' ? Math.max(28, baseRange) : baseRange;
+      const range = this.computeHunterSightRange(h);
       if (d <= range) {
         visible.push(h);
       }

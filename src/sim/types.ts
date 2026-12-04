@@ -140,6 +140,9 @@ export interface HareState {
   driveStartedSec?: number;
   bayedByDog?: boolean;
   wentToDenAtSec?: number;
+  lastTerrain?: TerrainType;
+  lastTerrainTurnTimeSec?: number;
+  isSeekingDen?: boolean;
 }
 
 /**

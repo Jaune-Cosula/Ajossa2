@@ -3,6 +3,7 @@ import {
   BookOpen,
   Compass,
   Crosshair,
+  Download,
   Eye,
   Footprints,
   MapPin,
@@ -38,11 +39,18 @@ import {
   translateSimText,
 } from './i18n/simTranslator';
 import { CameraState, MapRenderer } from './render/mapRenderer';
-import { AudioCallbacks, DEFAULT_SIM_PARAMS, EngineSnapshot, SimulationEngine } from './sim/engine';
+import { AudioCallbacks, DEFAULT_SIM_PARAMS, SimulationEngine } from './sim/engine';
 import { KennelState, loadKennel, recordHuntDayForKennelDog, saveKennel } from './sim/kennel';
+import {
+  exportSessionToFile,
+  mergeImportedDogs,
+  parseSaveFileText,
+  SavedSession,
+} from './sim/saveFiles';
 import { WORLD_SIZE_M } from './sim/terrain';
 import {
   DogTraits,
+  KennelDog,
   MapPresetId,
   PassAssessment,
   ShotRecord,
@@ -68,24 +76,6 @@ function loadInitialAutoShoot(): boolean {
   } catch {
     return false;
   }
-}
-
-interface SavedSession {
-  version: 1;
-  savedAtMs: number;
-  speed: TimeSpeedOption;
-  devMode: boolean;
-  rightTab: 'TUTKA' | 'KEHITYS';
-  replayMode: boolean;
-  showSummaryModal: boolean;
-  activeHuntDogId?: string;
-  dayRecordedToKennel?: boolean;
-  lastDayImprovements?: string[];
-  lastDayTooShort?: boolean;
-  isTestScenario?: boolean;
-  devModeUsedInHunt?: boolean;
-  camera: CameraState;
-  engineSnapshot: EngineSnapshot;
 }
 
 export default function App() {
@@ -122,6 +112,7 @@ export default function App() {
   const [showSummaryModal, setShowSummaryModal] = useState(false);
   const [lastInspection, setLastInspection] = useState<TrackInspectionResult | null>(null);
   const [lastShotBanner, setLastShotBanner] = useState<ShotRecord | null>(null);
+  const [importFeedback, setImportFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [hoverInfo, setHoverInfo] = useState<{
     terrainFi: string;
     elevM: number;
@@ -259,32 +250,172 @@ export default function App() {
     [updateKennel]
   );
 
+  const buildSavedSession = useCallback((engine: SimulationEngine): SavedSession => {
+    return {
+      version: 1,
+      savedAtMs: Date.now(),
+      speed: speedRef.current,
+      devMode: devModeRef.current,
+      rightTab: rightTabRef.current,
+      replayMode: replayModeRef.current,
+      showSummaryModal: showSummaryRef.current,
+      activeHuntDogId: activeHuntDogIdRef.current,
+      dayRecordedToKennel: hasRecordedDayRef.current,
+      lastDayImprovements: dayImprovementsRef.current,
+      lastDayTooShort: dayTooShortRef.current,
+      isTestScenario: isTestScenarioRef.current,
+      devModeUsedInHunt: devModeUsedInHuntRef.current,
+      camera: { ...cameraRef.current },
+      engineSnapshot: engine.exportSnapshot(),
+    };
+  }, []);
+
   const saveSession = useCallback(() => {
     const engine = engineRef.current;
     if (!engine || !hasActiveHuntRef.current) return;
     try {
-      const payload: SavedSession = {
-        version: 1,
-        savedAtMs: Date.now(),
-        speed: speedRef.current,
-        devMode: devModeRef.current,
-        rightTab: rightTabRef.current,
-        replayMode: replayModeRef.current,
-        showSummaryModal: showSummaryRef.current,
-        activeHuntDogId: activeHuntDogIdRef.current,
-        dayRecordedToKennel: hasRecordedDayRef.current,
-        lastDayImprovements: dayImprovementsRef.current,
-        lastDayTooShort: dayTooShortRef.current,
-        isTestScenario: isTestScenarioRef.current,
-        devModeUsedInHunt: devModeUsedInHuntRef.current,
-        camera: { ...cameraRef.current },
-        engineSnapshot: engine.exportSnapshot(),
-      };
+      const payload = buildSavedSession(engine);
       window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Sivuuta tallennusvirheet (esim. täysi selaimen tallennustila)
     }
-  }, []);
+  }, [buildSavedSession]);
+
+  const restoreSavedSession = useCallback(
+    (parsed: SavedSession, activeDog?: KennelDog) => {
+      if (!soundRef.current) {
+        soundRef.current = new SoundEngine();
+      }
+      if (!rendererRef.current) {
+        rendererRef.current = new MapRenderer();
+      }
+      const sound = soundRef.current;
+      const eng = SimulationEngine.fromSnapshot(parsed.engineSnapshot, buildAudioCallbacks(sound));
+      engineRef.current = eng;
+      cameraRef.current = parsed.camera ?? {
+        centerX: eng.hunter.pos.x,
+        centerY: eng.hunter.pos.y,
+        pxPerMeter: 0.58,
+      };
+      setSeed(eng.seed);
+      setSelectedMapId(eng.map.presetId);
+      setSelectedWeather(eng.weather);
+      const restoredParams = {
+        ...eng.params,
+        autoShoot: eng.params.autoShoot ?? loadInitialAutoShoot(),
+      };
+      eng.params = restoredParams;
+      setParams(restoredParams);
+      const restoredSpeed = parsed.speed ?? 1;
+      setSpeed(restoredSpeed);
+      speedRef.current = restoredSpeed;
+      const restoredDev = Boolean(parsed.devMode);
+      setDevMode(restoredDev);
+      devModeRef.current = restoredDev;
+      const restoredTab = parsed.rightTab ?? 'TUTKA';
+      setRightTab(restoredTab);
+      rightTabRef.current = restoredTab;
+      const restoredReplay = Boolean(parsed.replayMode);
+      setReplayMode(restoredReplay);
+      replayModeRef.current = restoredReplay;
+      const restoredSummary = Boolean(parsed.showSummaryModal);
+      setShowSummaryModal(restoredSummary);
+      showSummaryRef.current = restoredSummary;
+
+      const restoredDogId =
+        parsed.activeHuntDogId ?? eng.dog.traits.id ?? kennelRef.current.selectedDogId;
+      activeHuntDogIdRef.current = restoredDogId;
+      if (activeDog) {
+        const merged = mergeImportedDogs(kennelRef.current, [activeDog], activeDog.id);
+        updateKennel(merged.nextKennel);
+        activeHuntDogIdRef.current = activeDog.id;
+      }
+      hasRecordedDayRef.current = Boolean(parsed.dayRecordedToKennel);
+      const restoredImps = Array.isArray(parsed.lastDayImprovements)
+        ? parsed.lastDayImprovements
+        : [];
+      dayImprovementsRef.current = restoredImps;
+      setDayImprovementsFi(restoredImps);
+      const restoredShort = Boolean(parsed.lastDayTooShort);
+      dayTooShortRef.current = restoredShort;
+      setDayTooShortForProgression(restoredShort);
+      const restoredScenario = Boolean(parsed.isTestScenario);
+      isTestScenarioRef.current = restoredScenario;
+      setIsTestScenario(restoredScenario);
+      const restoredDevUsed = Boolean(parsed.devModeUsedInHunt || parsed.devMode);
+      devModeUsedInHuntRef.current = restoredDevUsed;
+      setDevModeUsedInHunt(restoredDevUsed);
+
+      setLastInspection(null);
+      setLastShotBanner(null);
+      setHasActiveHunt(true);
+      hasActiveHuntRef.current = true;
+      setShowStartModal(false);
+      setShowKennelModal(false);
+      sound.updateAmbience(eng.weather.windSpeedMs, eng.weather.rainIntensity);
+      setTick((t) => t + 1);
+      try {
+        window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(parsed));
+      } catch {
+        // Sivuuta tallennusvirhe
+      }
+    },
+    [buildAudioCallbacks, updateKennel]
+  );
+
+  const handleExportHuntFile = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const activeDog = kennelRef.current.dogs.find(
+      (d) => d.id === activeHuntDogIdRef.current || d.id === engine.dog.traits.id
+    );
+    const payload = buildSavedSession(engine);
+    exportSessionToFile(payload, activeDog);
+  }, [buildSavedSession]);
+
+  const handleImportFile = useCallback(
+    async (file: File) => {
+      try {
+        const text = await file.text();
+        const parsed = parseSaveFileText(text);
+        if ('error' in parsed) {
+          setImportFeedback({ ok: false, text: t.importInvalidFileError });
+          return;
+        }
+        if (parsed.kind === 'DOG') {
+          const res = mergeImportedDogs(kennelRef.current, [parsed.dog], parsed.dog.id);
+          updateKennel(res.nextKennel);
+          setImportFeedback({
+            ok: true,
+            text: t.importedDogNotice(parsed.dog.traits.name, parsed.dog.huntsCount, res.updatedCount > 0),
+          });
+        } else if (parsed.kind === 'KENNEL') {
+          const res = mergeImportedDogs(
+            kennelRef.current,
+            parsed.kennel.dogs,
+            parsed.kennel.selectedDogId
+          );
+          updateKennel(res.nextKennel);
+          setImportFeedback({
+            ok: true,
+            text: t.importedKennelNotice(res.addedCount, res.updatedCount),
+          });
+        } else if (parsed.kind === 'SESSION') {
+          restoreSavedSession(parsed.session, parsed.activeDog);
+          setImportFeedback({
+            ok: true,
+            text: t.importedSessionNotice(
+              parsed.session.engineSnapshot.dog.traits.name,
+              formatClockTime(parsed.session.engineSnapshot.timeSec)
+            ),
+          });
+        }
+      } catch {
+        setImportFeedback({ ok: false, text: t.importInvalidFileError });
+      }
+    },
+    [restoreSavedSession, t, updateKennel]
+  );
 
   const createNewEngine = useCallback(
     (
@@ -349,52 +480,7 @@ export default function App() {
           parsed.engineSnapshot &&
           Date.now() - parsed.savedAtMs < maxAgeMs
         ) {
-          const sound = soundRef.current;
-          const eng = SimulationEngine.fromSnapshot(parsed.engineSnapshot, buildAudioCallbacks(sound));
-          engineRef.current = eng;
-          cameraRef.current = parsed.camera ?? {
-            centerX: eng.hunter.pos.x,
-            centerY: eng.hunter.pos.y,
-            pxPerMeter: 0.58,
-          };
-          setSeed(eng.seed);
-          setSelectedMapId(eng.map.presetId);
-          setSelectedWeather(eng.weather);
-          const restoredParams = {
-            ...eng.params,
-            autoShoot: eng.params.autoShoot ?? loadInitialAutoShoot(),
-          };
-          eng.params = restoredParams;
-          setParams(restoredParams);
-          setSpeed(parsed.speed ?? 1);
-          setDevMode(Boolean(parsed.devMode));
-          setRightTab(parsed.rightTab ?? 'TUTKA');
-          setReplayMode(Boolean(parsed.replayMode));
-          setShowSummaryModal(Boolean(parsed.showSummaryModal));
-
-          const restoredDogId =
-            parsed.activeHuntDogId ?? eng.dog.traits.id ?? kennelRef.current.selectedDogId;
-          activeHuntDogIdRef.current = restoredDogId;
-          hasRecordedDayRef.current = Boolean(parsed.dayRecordedToKennel);
-          const restoredImps = Array.isArray(parsed.lastDayImprovements)
-            ? parsed.lastDayImprovements
-            : [];
-          dayImprovementsRef.current = restoredImps;
-          setDayImprovementsFi(restoredImps);
-          const restoredShort = Boolean(parsed.lastDayTooShort);
-          dayTooShortRef.current = restoredShort;
-          setDayTooShortForProgression(restoredShort);
-          const restoredScenario = Boolean(parsed.isTestScenario);
-          isTestScenarioRef.current = restoredScenario;
-          setIsTestScenario(restoredScenario);
-          const restoredDevUsed = Boolean(parsed.devModeUsedInHunt || parsed.devMode);
-          devModeUsedInHuntRef.current = restoredDevUsed;
-          setDevModeUsedInHunt(restoredDevUsed);
-
-          setHasActiveHunt(true);
-          setShowStartModal(false);
-          sound.updateAmbience(eng.weather.windSpeedMs, eng.weather.rainIntensity);
-          setTick((t) => t + 1);
+          restoreSavedSession(parsed);
           restored = true;
         }
       }
@@ -861,6 +947,18 @@ export default function App() {
             <BookOpen className="h-3.5 w-3.5 text-[#2F5233]" />
             <span className="hidden md:inline">{t.kennelDiaryHeaderBtn}</span>
           </button>
+
+          {engine && (
+            <button
+              type="button"
+              onClick={handleExportHuntFile}
+              title={t.saveHuntFileTitle}
+              className="flex items-center gap-1.5 rounded-lg border border-[#D4D9D2] bg-white px-2.5 py-1.5 text-xs font-medium text-[#28312B] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap shrink-0"
+            >
+              <Download className="h-3.5 w-3.5 text-[#2F5233]" />
+              <span className="hidden xl:inline">{t.saveHuntFileBtn}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1494,6 +1592,9 @@ export default function App() {
           onUpdateKennel={updateKennel}
           autoShoot={Boolean(params.autoShoot)}
           onAutoShootChange={(val) => handleUpdateParams({ ...params, autoShoot: val })}
+          onImportFile={handleImportFile}
+          onImportSession={restoreSavedSession}
+          importFeedback={importFeedback}
           onStart={handleStartGame}
           onResume={hasActiveHunt ? () => setShowStartModal(false) : undefined}
         />
@@ -1503,6 +1604,7 @@ export default function App() {
         <KennelModal
           kennel={kennel}
           onUpdateKennel={updateKennel}
+          onImportSession={restoreSavedSession}
           onClose={() => setShowKennelModal(false)}
         />
       )}

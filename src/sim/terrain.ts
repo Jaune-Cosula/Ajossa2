@@ -723,6 +723,87 @@ export class WorldMap {
   }
 
   /**
+   * Etsii ojalinjaa pitkin jatkopisteen (esim. 80–160 m eteenpäin pois uhasta) ketun ojanvarren kulkua varten.
+   */
+  findDitchRunPoint(pos: Vec2, threatPos: Vec2, minSteps = 2, maxSteps = 4): Vec2 | null {
+    let bestFeatIdx = -1;
+    let bestPtIdx = -1;
+    let bestD2 = 42 * 42;
+
+    for (let r = 0; r < this.ditches.length; r++) {
+      const pts = this.ditches[r].points;
+      for (let i = 0; i < pts.length; i++) {
+        const d2 = (pts[i].x - pos.x) ** 2 + (pts[i].y - pos.y) ** 2;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          bestFeatIdx = r;
+          bestPtIdx = i;
+        }
+      }
+    }
+
+    if (bestFeatIdx < 0) return null;
+    const pts = this.ditches[bestFeatIdx].points;
+    const stepCount = minSteps + Math.floor((maxSteps - minSteps) * 0.5);
+    const candPlus = pts[Math.min(pts.length - 1, bestPtIdx + stepCount)];
+    const candMinus = pts[Math.max(0, bestPtIdx - stepCount)];
+    const distPlus = Math.hypot(candPlus.x - threatPos.x, candPlus.y - threatPos.y);
+    const distMinus = Math.hypot(candMinus.x - threatPos.x, candMinus.y - threatPos.y);
+
+    const chosen = distPlus >= distMinus ? candPlus : candMinus;
+    if (Math.hypot(chosen.x - pos.x, chosen.y - pos.y) < 35) return null;
+    return { ...chosen };
+  }
+
+  /**
+   * Etsii pellon ja metsän/suojan reuna-aluetta seuraavan pisteen ketun pellonlaidan juoksua varten.
+   */
+  findFieldEdgeRunPoint(pos: Vec2, threatPos: Vec2, heading: number, rng: SeededRandom): Vec2 | null {
+    const distToThreat = Math.hypot(threatPos.x - pos.x, threatPos.y - pos.y) || 1;
+    const threatUx = (threatPos.x - pos.x) / distToThreat;
+    const threatUy = (threatPos.y - pos.y) / distToThreat;
+
+    let bestPt: Vec2 | null = null;
+    let bestScore = -Infinity;
+
+    for (let i = 0; i < 12; i++) {
+      const angle = heading + rng.range(-1.45, 1.45);
+      const step = rng.range(105, 175);
+      const cand = this.clampToWorld(
+        {
+          x: pos.x + Math.cos(angle) * step,
+          y: pos.y + Math.sin(angle) * step,
+        },
+        65
+      );
+      const terr = this.getTerrainAt(cand.x, cand.y);
+      const nearField = this.hasTerrainNearby(cand, 'PELTO', 32);
+      const nearCover =
+        this.hasTerrainNearby(cand, 'KUUSIKKO', 35) ||
+        this.hasTerrainNearby(cand, 'SEKAMETSA', 35) ||
+        this.hasTerrainNearby(cand, 'TAIMIKKO', 35);
+      const isEdge = (terr === 'PELTO' && nearCover) || (terr !== 'PELTO' && nearField);
+      if (!isEdge) continue;
+
+      const cdx = cand.x - pos.x;
+      const cdy = cand.y - pos.y;
+      const cd = Math.hypot(cdx, cdy) || 1;
+      const alignThreat = (cdx / cd) * threatUx + (cdy / cd) * threatUy;
+      if (distToThreat < 190 && alignThreat > 0.35) continue;
+
+      const coverBonus = terr !== 'PELTO' ? 0.5 : 0.15;
+      const momentum = Math.cos(angle - heading) * 0.45;
+      const score = coverBonus + momentum - Math.max(0, alignThreat) * 0.6 + rng.range(0, 0.25);
+      if (score > bestScore) {
+        bestScore = score;
+        bestPt = cand;
+      }
+    }
+
+    return bestPt;
+  }
+
+  /**
    * Palauttaa ruudukkootoksena tietyn maastotyypin sijainteja (esim. rusakoiden sijoittamiseen pelloille).
    */
   sampleTerrainPositions(kind: TerrainType, strideCells = 4): Vec2[] {

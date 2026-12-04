@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { BookOpen, Plus, Trash2, X } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { BookOpen, Download, Plus, Trash2, Upload, X } from 'lucide-react';
 import { LanguageSwitcher, useI18n } from '../i18n';
 import {
   formatDurationLoc,
@@ -17,6 +17,13 @@ import {
   createYoungTraineeDog,
   KennelState,
 } from '../sim/kennel';
+import {
+  exportDogToFile,
+  exportKennelToFile,
+  mergeImportedDogs,
+  parseSaveFileText,
+  SavedSession,
+} from '../sim/saveFiles';
 import { KennelDog } from '../sim/types';
 import { formatClockTime } from '../sim/weather';
 
@@ -24,6 +31,7 @@ interface KennelBoardProps {
   kennel: KennelState;
   onUpdateKennel: (next: KennelState) => void;
   onSelectForHunt?: (dogId: string) => void;
+  onImportSession?: (session: SavedSession, activeDog?: KennelDog) => void;
   allowSelection?: boolean;
 }
 
@@ -43,10 +51,13 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
   kennel,
   onUpdateKennel,
   onSelectForHunt,
+  onImportSession,
   allowSelection = true,
 }) => {
   const { lang, t } = useI18n();
   const [inspectedId, setInspectedId] = useState<string>(kennel.selectedDogId);
+  const [fileFeedback, setFileFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const inspectedDog: KennelDog =
     kennel.dogs.find((d) => d.id === inspectedId) ?? kennel.dogs[0];
 
@@ -86,6 +97,45 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
     });
     if (inspectedId === dogId) {
       setInspectedId(nextDogs[0].id);
+    }
+  };
+
+  const handleFilePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseSaveFileText(text);
+      if ('error' in parsed) {
+        setFileFeedback({ ok: false, text: t.importInvalidFileError });
+        return;
+      }
+      if (parsed.kind === 'DOG') {
+        const res = mergeImportedDogs(kennel, [parsed.dog], parsed.dog.id);
+        onUpdateKennel(res.nextKennel);
+        setInspectedId(parsed.dog.id);
+        setFileFeedback({
+          ok: true,
+          text: t.importedDogNotice(parsed.dog.traits.name, parsed.dog.huntsCount, res.updatedCount > 0),
+        });
+      } else if (parsed.kind === 'KENNEL') {
+        const res = mergeImportedDogs(kennel, parsed.kennel.dogs, parsed.kennel.selectedDogId);
+        onUpdateKennel(res.nextKennel);
+        setInspectedId(res.nextKennel.selectedDogId);
+        setFileFeedback({
+          ok: true,
+          text: t.importedKennelNotice(res.addedCount, res.updatedCount),
+        });
+      } else if (parsed.kind === 'SESSION') {
+        if (onImportSession) {
+          onImportSession(parsed.session, parsed.activeDog);
+        } else {
+          setFileFeedback({ ok: false, text: t.importInvalidFileError });
+        }
+      }
+    } catch {
+      setFileFeedback({ ok: false, text: t.importInvalidFileError });
     }
   };
 
@@ -185,6 +235,47 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
             </div>
           )}
         </div>
+        {/* Siirrä ja varmuuskopioi tiedostoon */}
+        <div className="rounded-lg border border-[#E1E5DF] bg-white p-3 space-y-2">
+          <div className="text-xs font-semibold text-[#1A201C]">{t.saveTransferTitle}</div>
+          <p className="text-[11px] leading-snug text-[#5A655E]">{t.saveTransferHint}</p>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handleFilePicked}
+            className="hidden"
+          />
+          <div className="grid grid-cols-1 gap-1.5">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="flex w-full items-center justify-center gap-1.5 rounded-md border border-[#2F5233]/35 bg-[#EDF3EE] px-2.5 py-1.5 text-xs font-semibold text-[#234127] transition-colors hover:bg-[#DFEBE1] whitespace-nowrap"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span>{t.importSaveFileBtn}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => exportKennelToFile(kennel)}
+              className="flex w-full items-center justify-center gap-1.5 rounded-md border border-[#D4D9D2] bg-[#FAFBF9] px-2.5 py-1.5 text-xs font-medium text-[#28312B] transition-colors hover:bg-[#EFF2ED] whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5 text-[#5A655E]" />
+              <span>{t.exportKennelFileBtn}</span>
+            </button>
+          </div>
+          {fileFeedback && (
+            <div
+              className={`rounded-md border px-2.5 py-1.5 text-[11px] font-medium ${
+                fileFeedback.ok
+                  ? 'border-[#BBF7D0] bg-[#ECFDF3] text-[#15803D]'
+                  : 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]'
+              }`}
+            >
+              {fileFeedback.text}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Oikea sarake: Koiran sanallinen taitoprofiili ja jahtipäiväkirja */}
@@ -199,15 +290,26 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
                 {t.ageYearsShort(inspectedDog.traits.ageYears)} · {getExperienceLevelLoc(inspectedDog.traits.experience, lang)}
               </div>
             </div>
-            {allowSelection && onSelectForHunt && inspectedDog.id !== kennel.selectedDogId && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => onSelectForHunt(inspectedDog.id)}
-                className="rounded-md bg-[#2F5233] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#254229] whitespace-nowrap"
+                title={t.saveDogFileTitle}
+                onClick={() => exportDogToFile(inspectedDog)}
+                className="flex items-center gap-1.5 rounded-md border border-[#D4D9D2] bg-[#FAFBF9] px-2.5 py-1.5 text-xs font-medium text-[#28312B] transition-colors hover:bg-[#EFF2ED] whitespace-nowrap"
               >
-                {t.selectForHunt}
+                <Download className="h-3.5 w-3.5 text-[#2F5233]" />
+                <span>{t.saveDogFileBtn}</span>
               </button>
-            )}
+              {allowSelection && onSelectForHunt && inspectedDog.id !== kennel.selectedDogId && (
+                <button
+                  type="button"
+                  onClick={() => onSelectForHunt(inspectedDog.id)}
+                  className="rounded-md bg-[#2F5233] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#254229] whitespace-nowrap"
+                >
+                  {t.selectForHunt}
+                </button>
+              )}
+            </div>
           </div>
 
           {dogDesc && (
@@ -307,10 +409,16 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
 interface KennelModalProps {
   kennel: KennelState;
   onUpdateKennel: (next: KennelState) => void;
+  onImportSession?: (session: SavedSession, activeDog?: KennelDog) => void;
   onClose: () => void;
 }
 
-export const KennelModal: React.FC<KennelModalProps> = ({ kennel, onUpdateKennel, onClose }) => {
+export const KennelModal: React.FC<KennelModalProps> = ({
+  kennel,
+  onUpdateKennel,
+  onImportSession,
+  onClose,
+}) => {
   const { t } = useI18n();
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#141A16]/65 p-3 sm:p-4 backdrop-blur-xs">
@@ -338,7 +446,12 @@ export const KennelModal: React.FC<KennelModalProps> = ({ kennel, onUpdateKennel
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-5 sm:p-6">
-          <KennelBoard kennel={kennel} onUpdateKennel={onUpdateKennel} allowSelection={false} />
+          <KennelBoard
+            kennel={kennel}
+            onUpdateKennel={onUpdateKennel}
+            onImportSession={onImportSession}
+            allowSelection={false}
+          />
         </div>
 
         <div className="flex shrink-0 justify-end border-t border-[#E3E7E1] bg-[#FAFBF9] px-5 py-3 sm:px-6">

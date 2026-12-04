@@ -49,6 +49,19 @@ interface TranslationDict {
   kennelModalTitle: string;
   kennelModalSubtitle: string;
   closeBtn: string;
+  saveTransferTitle: string;
+  saveTransferHint: string;
+  saveDogFileBtn: string;
+  saveDogFileTitle: string;
+  exportKennelFileBtn: string;
+  importSaveFileBtn: string;
+  loadGameFileBtn: string;
+  saveHuntFileBtn: string;
+  saveHuntFileTitle: string;
+  importedDogNotice: (dogName: string, hunts: number, updated: boolean) => string;
+  importedKennelNotice: (added: number, updated: number) => string;
+  importedSessionNotice: (dogName: string, clock: string) => string;
+  importInvalidFileError: string;
 
   // Top Header & Controls
   headerConditions: (
@@ -261,6 +274,24 @@ const FI_DICT: TranslationDict = {
   kennelModalTitle: 'Koiratarha ja jahtipäiväkirjat',
   kennelModalSubtitle: 'Tarkastele koirien sanallisia taitoja, kokemusta ja menneitä metsästyspäiviä.',
   closeBtn: 'Sulje',
+  saveTransferTitle: 'Siirrä ja varmuuskopioi',
+  saveTransferHint: 'Tallenna koulutettu koira tai tarha tiedostoon ja avaa se toisella koneella.',
+  saveDogFileBtn: 'Tallenna koira',
+  saveDogFileTitle: 'Tallenna tämä koira ja sen jahtipäiväkirja tiedostoon',
+  exportKennelFileBtn: 'Tallenna koko tarha',
+  importSaveFileBtn: 'Lataa tiedostosta (.json)',
+  loadGameFileBtn: 'Lataa koira tai jahti (.json)',
+  saveHuntFileBtn: 'Tallenna jahti',
+  saveHuntFileTitle: 'Tallenna kesken oleva jahti ja koira tiedostoon',
+  importedDogNotice: (dogName, hunts, updated) =>
+    updated
+      ? `Päivitettiin koira ${dogName} (${hunts} jahtia) tiedostosta.`
+      : `Ladattiin koira ${dogName} (${hunts} jahtia) tarhaan.`,
+  importedKennelNotice: (added, updated) =>
+    `Tarha ladattu tiedostosta (${added} uutta, ${updated} päivitettyä koiraa).`,
+  importedSessionNotice: (dogName, clock) =>
+    `Jahti ladattu (${dogName}, klo ${clock}).`,
+  importInvalidFileError: 'Tiedostoa ei tunnistettu Ajossa-tallennustiedostoksi.',
 
   headerConditions: (mapName, weatherName, tempStr, windDir, windSpeed, daylight) =>
     `${mapName} · ${weatherName} · ${tempStr} °C · Tuuli ${windDir.toLowerCase()} ${windSpeed} m/s · Valoisaa ${daylight}`,
@@ -469,6 +500,24 @@ const EN_DICT: TranslationDict = {
   kennelModalTitle: 'Kennel & Hunt Diaries',
   kennelModalSubtitle: 'Review each hound’s verbal skill profile, experience, and past hunting days.',
   closeBtn: 'Close',
+  saveTransferTitle: 'Transfer & Backup',
+  saveTransferHint: 'Save a trained hound or your kennel to a file and open it on another computer.',
+  saveDogFileBtn: 'Save hound',
+  saveDogFileTitle: 'Save this hound and its hunt diary to a file',
+  exportKennelFileBtn: 'Save whole kennel',
+  importSaveFileBtn: 'Load from file (.json)',
+  loadGameFileBtn: 'Load hound or hunt (.json)',
+  saveHuntFileBtn: 'Save hunt',
+  saveHuntFileTitle: 'Save current hunt and hound to a file',
+  importedDogNotice: (dogName, hunts, updated) =>
+    updated
+      ? `Updated hound ${dogName} (${hunts} hunts) from file.`
+      : `Loaded hound ${dogName} (${hunts} hunts) into kennel.`,
+  importedKennelNotice: (added, updated) =>
+    `Kennel loaded from file (${added} added, ${updated} updated).`,
+  importedSessionNotice: (dogName, clock) =>
+    `Hunt loaded (${dogName}, ${clock}).`,
+  importInvalidFileError: 'File could not be recognized as an Ajossa save file.',
 
   headerConditions: (mapName, weatherName, tempStr, windDir, windSpeed, daylight) =>
     `${mapName} · ${weatherName} · ${tempStr} °C · Wind ${windDir.toLowerCase()} ${windSpeed} m/s · Daylight ${daylight}`,
