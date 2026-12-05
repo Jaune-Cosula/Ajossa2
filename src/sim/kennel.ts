@@ -1,4 +1,4 @@
-import { DOG_PRESETS } from './dogAi';
+import { DOG_PRESETS, normalizeDogTraits } from './dogAi';
 import { DaySummary, DogTraits, HuntLogEntry, KennelDog } from './types';
 
 export const KENNEL_STORAGE_KEY = 'ajossa_kennel_v1';
@@ -29,12 +29,13 @@ const YOUNG_HOUND_NAMES = [
 
 export function createKennelDogFromTraits(traits: DogTraits, customId?: string): KennelDog {
   const id = customId ?? traits.id ?? `dog-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const norm = normalizeDogTraits(traits);
   return {
     id,
     traits: {
-      ...traits,
+      ...norm,
       id,
-      breedId: traits.breedId ?? 'suomenajokoira',
+      breedId: norm.breedId ?? 'suomenajokoira',
     },
     huntsCount: 0,
     totalDriveTimeSec: 0,
@@ -63,15 +64,18 @@ export function loadKennel(): KennelState {
     if (!parsed || !Array.isArray(parsed.dogs) || parsed.dogs.length === 0) {
       return createDefaultKennel();
     }
-    const dogs = parsed.dogs.map((d) => ({
-      ...d,
-      traits: {
-        ...d.traits,
-        id: d.id,
-        breedId: d.traits.breedId ?? 'suomenajokoira',
-      },
-      history: Array.isArray(d.history) ? d.history : [],
-    }));
+    const dogs = parsed.dogs.map((d) => {
+      const norm = normalizeDogTraits(d.traits);
+      return {
+        ...d,
+        traits: {
+          ...norm,
+          id: d.id,
+          breedId: norm.breedId ?? 'suomenajokoira',
+        },
+        history: Array.isArray(d.history) ? d.history : [],
+      };
+    });
     const selectedExists = dogs.some((d) => d.id === parsed.selectedDogId);
     return {
       dogs,
@@ -117,8 +121,12 @@ export function createYoungTraineeDog(existingNames: readonly string[]): KennelD
     ajonopeus: r(0.54, 0.78),
     ajovarmuus: r(0.34, 0.52),
     hukkatyoskentely: r(0.32, 0.50),
+    tietyoskentely: r(0.30, 0.56),
     haukkuherkkyys: strictness,
     haukunKuuluvuus: r(0.68, 0.84),
+    haukunSointu: r(0.55, 0.85),
+    haukunKertovuus: r(0.40, 0.62),
+    rehellisyys: r(0.45, 0.82),
     metsastysinto: r(0.68, 0.88),
     sitkeys: r(0.42, 0.62),
     tottelevaisuus: r(0.34, 0.54),
@@ -223,7 +231,8 @@ export function describeDogSkills(traits: DogTraits): VerbalSkillItem[] {
       ? 'Kuulee kutsun hausta, ajossa itsepäinen'
       : 'Vahvatahtoinen ja itsepäinen';
 
-  const peto = traits.petoverisyys ?? 0.45;
+  const nt = normalizeDogTraits(traits);
+  const peto = nt.petoverisyys ?? 0.45;
   const predatorRating =
     peto >= 0.68
       ? 'Korkea, syttyy ketulle ja supille'
@@ -233,14 +242,52 @@ export function describeDogSkills(traits: DogTraits): VerbalSkillItem[] {
       ? 'Vähäinen, keskittyy lähinnä jänikseen'
       : 'Erittäin pieni, ohittaa pedotkin';
 
+  const roadVal = nt.tietyoskentely ?? 0.65;
+  const roadRating =
+    roadVal >= 0.80
+      ? 'Erinomainen tie- ja ojatyöskentelijä'
+      : roadVal >= 0.64
+      ? 'Varma kovilla alustoilla'
+      : roadVal >= 0.46
+      ? 'Selvittää lyhyet tieosuudet'
+      : 'Vaikeuksissa teillä ja ojissa';
+
+  const voiceToneScore = (nt.haukunKuuluvuus + (nt.haukunSointu ?? 0.72)) * 0.5;
+  const voiceToneRating =
+    voiceToneScore >= 0.82
+      ? 'Erittäin kuuluva ja sointuva haukku'
+      : voiceToneScore >= 0.68
+      ? 'Hyvin kuuluva ja miellyttävä ääni'
+      : 'Kohtalainen kuuluvuus';
+
+  const exprVal = nt.haukunKertovuus ?? 0.68;
+  const voiceExprRating =
+    exprVal >= 0.80
+      ? 'Erittäin kertova, erottelee etäisyyden'
+      : exprVal >= 0.62
+      ? 'Kertova ja rytmikäs'
+      : 'Yksitoikkoisempi äänenanto';
+
+  const honestyVal = nt.rehellisyys ?? 0.72;
+  const honestyRating =
+    honestyVal >= 0.85
+      ? 'Täysin rehellinen ilman löysyyttä'
+      : honestyVal >= 0.65
+      ? 'Luotettava, harvoin ylilyöntejä'
+      : 'Alttiimpi haku- tai ajolöysyydelle';
+
   return [
     { key: 'search', labelFi: 'Haku', ratingFi: searchRating },
     { key: 'nose', labelFi: 'Yöjälki ja vainu', ratingFi: noseRating },
     { key: 'style', labelFi: 'Vainutapa', ratingFi: airRating },
     { key: 'speed', labelFi: 'Ajonopeus', ratingFi: speedRating },
     { key: 'driveSure', labelFi: 'Ajovarmuus', ratingFi: driveSureRating },
-    { key: 'bark', labelFi: 'Haukkuherkkyys', ratingFi: barkRating },
     { key: 'loss', labelFi: 'Hukkatyöskentely', ratingFi: lossRating },
+    { key: 'road', labelFi: 'Tie- ja estetyöskentely', ratingFi: roadRating },
+    { key: 'bark', labelFi: 'Haukkuherkkyys', ratingFi: barkRating },
+    { key: 'voiceTone', labelFi: 'Haukun sointi ja kuuluvuus', ratingFi: voiceToneRating },
+    { key: 'voiceExpr', labelFi: 'Haukun kertovuus', ratingFi: voiceExprRating },
+    { key: 'honesty', labelFi: 'Rehellisyys', ratingFi: honestyRating },
     { key: 'grit', labelFi: 'Sitkeys ja into', ratingFi: gritRating },
     { key: 'obedience', labelFi: 'Tottelevaisuus', ratingFi: obedienceRating },
     { key: 'predator', labelFi: 'Petoverisyys', ratingFi: predatorRating },
@@ -264,6 +311,9 @@ type TraitKey = keyof Pick<
   | 'yojaljenSelvitys'
   | 'ajovarmuus'
   | 'hukkatyoskentely'
+  | 'tietyoskentely'
+  | 'haukunKertovuus'
+  | 'rehellisyys'
   | 'sitkeys'
   | 'tottelevaisuus'
   | 'kestavyys'
@@ -275,7 +325,7 @@ function roll1d100Upgrade(
   rollFn: () => number,
   bonusRoll = 0
 ): boolean {
-  const current = traits[key];
+  const current = traits[key] ?? 0.5;
   if (current >= 0.96) return false;
   const skillPct = Math.round(current * 100);
   const d100 = Math.floor(rollFn() * 100) + 1 + bonusRoll;
@@ -301,7 +351,7 @@ export function recordHuntDayForKennelDog(
   const durationSec = Math.max(0, summary.endTimeSec - summary.startTimeSec);
   const hadRealWork = !isUnofficial && durationSec >= 60 && summary.dogDistanceM >= 80;
 
-  const nextTraits: DogTraits = { ...kennelDog.traits };
+  const nextTraits: DogTraits = normalizeDogTraits(kennelDog.traits);
   const improvementsFi: string[] = [];
 
   if (hadRealWork) {
@@ -324,11 +374,12 @@ export function recordHuntDayForKennelDog(
 
     let driveUp = false;
     if (summary.driveTimeSec >= 45 || summary.barkingDriveTimeSec >= 30) {
+      const trialBonus = summary.trialResult?.prizeClass === 'AJOK-1' ? 10 : 0;
       driveUp = roll1d100Upgrade(
         nextTraits,
         'ajovarmuus',
         rollFn,
-        summary.barkingDriveTimeSec >= 300 ? 8 : 0
+        (summary.barkingDriveTimeSec >= 300 ? 8 : 0) + trialBonus
       );
     }
 
@@ -340,6 +391,23 @@ export function recordHuntDayForKennelDog(
         rollFn,
         summary.solvedLossesCount > 0 ? 10 : -10
       );
+    }
+
+    let roadUp = false;
+    if (summary.driveTimeSec >= 120 || summary.solvedLossesCount > 0) {
+      roadUp = roll1d100Upgrade(nextTraits, 'tietyoskentely', rollFn, summary.solvedLossesCount > 0 ? 4 : 0);
+    }
+
+    let exprUp = false;
+    if (summary.barkingDriveTimeSec >= 90) {
+      exprUp = roll1d100Upgrade(nextTraits, 'haukunKertovuus', rollFn);
+    }
+
+    let honestyUp = false;
+    if (summary.driveTimeSec >= 60 || summary.nightTrailTimeSec >= 60) {
+      const penaltyBlock =
+        summary.trialResult && summary.trialResult.totalPenaltyPoints > 0 ? -15 : 4;
+      honestyUp = roll1d100Upgrade(nextTraits, 'rehellisyys', rollFn, penaltyBlock);
     }
 
     let gritUp = false;
@@ -354,12 +422,15 @@ export function recordHuntDayForKennelDog(
       obedienceUp = roll1d100Upgrade(nextTraits, 'tottelevaisuus', rollFn, summary.harvestedCount > 0 ? 6 : 0);
     }
 
-    const expUp = roll1d100Upgrade(
-      nextTraits,
-      'experience',
-      rollFn,
-      summary.harvestedCount > 0 ? 10 : summary.barkingDriveTimeSec >= 180 ? 5 : 0
-    );
+    const expBonus =
+      summary.trialResult?.prizeClass === 'AJOK-1'
+        ? 12
+        : summary.harvestedCount > 0
+        ? 10
+        : summary.barkingDriveTimeSec >= 180
+        ? 5
+        : 0;
+    const expUp = roll1d100Upgrade(nextTraits, 'experience', rollFn, expBonus);
 
     const afterRatings = getRatingMap(nextTraits);
     const afterExpLabel = describeExperienceLevelFi(nextTraits.experience);
@@ -399,6 +470,19 @@ export function recordHuntDayForKennelDog(
           : 'Hukkatyöskentely sai lisää järjestelmällisyyttä.'
       );
     }
+    if (roadUp) {
+      improvementsFi.push(
+        beforeRatings.road !== afterRatings.road
+          ? `Tie- ja estetyöskentely kehittyi: ${afterRatings.road}.`
+          : 'Tie- ja ojatyöskentely sai lisää varmuutta.'
+      );
+    }
+    if (exprUp) {
+      improvementsFi.push('Haukun kertovuus ja ajon rytmin erottelu tarkentuivat.');
+    }
+    if (honestyUp) {
+      improvementsFi.push('Äänenannon rehellisyys ja jäljen varmistus paranivat.');
+    }
     if (gritUp) {
       improvementsFi.push('Sitkeys ja fyysinen kestävyys vahvistuivat.');
     }
@@ -416,6 +500,7 @@ export function recordHuntDayForKennelDog(
     createdAtMs: Date.now(),
     dogId: kennelDog.id,
     dogName: nextTraits.name,
+    mode: summary.mode,
     seed: summary.seed,
     mapId: summary.mapId,
     mapNameFi: summary.mapNameFi,
@@ -441,6 +526,7 @@ export function recordHuntDayForKennelDog(
     totalBarks: summary.totalBarks,
     improvementsFi,
     isUnofficial: isUnofficial || undefined,
+    trialResult: !isUnofficial && summary.mode === 'AJOKOE' ? summary.trialResult : undefined,
   };
 
   const updatedDog: KennelDog = isUnofficial

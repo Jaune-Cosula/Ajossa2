@@ -3,6 +3,7 @@ import { createHares, HareThreatInput, stepHare } from './hareAi';
 import { SeededRandom } from './prng';
 import { ScentGrid } from './scent';
 import { WorldMap } from './terrain';
+import { createInitialTrialState, finalizeTrialResult, stepTrial } from './trial';
 import {
   DaySummary,
   DogState,
@@ -11,6 +12,7 @@ import {
   EventLogEntry,
   HareState,
   HunterState,
+  HuntMode,
   HuntingEncounter,
   MapMarker,
   MapPresetId,
@@ -20,13 +22,23 @@ import {
   SimulationParams,
   TestScenarioId,
   TrackInspectionResult,
+  TrialLiveState,
+  TrialResult,
   Vec2,
   WeatherPreset,
 } from './types';
 import { WEATHER_PRESETS } from './weather';
 
 export interface AudioCallbacks {
-  onBark?: (pos: Vec2, intensity: number, mode: DogStateMode, distToHunterM: number, bearingRad: number, attenuation: number) => void;
+  onBark?: (
+    pos: Vec2,
+    intensity: number,
+    mode: DogStateMode,
+    distToHunterM: number,
+    bearingRad: number,
+    attenuation: number,
+    toneQuality?: number
+  ) => void;
   onHunterStep?: (terrainSpeedMult: number) => void;
   onShot?: (outcome: ShotOutcomeKind) => void;
 }
@@ -46,6 +58,7 @@ export const DEFAULT_SIM_PARAMS: SimulationParams = {
  * Täysin riippumaton grafiikan ruudunpäivitysnopeudesta.
  */
 export class SimulationEngine {
+  mode: HuntMode = 'METSASTYS';
   seed: number;
   rng: SeededRandom;
   map: WorldMap;
@@ -62,6 +75,7 @@ export class SimulationEngine {
   logs: EventLogEntry[] = [];
   activeEncounter: HuntingEncounter | null = null;
   shotRecords: ShotRecord[] = [];
+  trial: TrialLiveState | null = null;
 
   timeSec = 0; // sekunteina keskiyöstä
   startTimeSec = 0;
@@ -101,8 +115,10 @@ export class SimulationEngine {
     dogTraits: DogTraits = DEFAULT_FINNISH_HOUND,
     audioCallbacks: AudioCallbacks = {},
     skipInit = false,
-    mapId: MapPresetId = 'salokangas'
+    mapId: MapPresetId = 'salokangas',
+    mode: HuntMode = 'METSASTYS'
   ) {
+    this.mode = mode;
     this.seed = seed;
     this.rng = new SeededRandom(seed);
     this.weather = { ...weather };
@@ -129,6 +145,9 @@ export class SimulationEngine {
     };
 
     this.dog = createDog(startRoad, dogTraits);
+    if (this.mode === 'AJOKOE') {
+      this.trial = createInitialTrialState(this.weather, this.dog.barksTotal);
+    }
     if (!skipInit) {
       this.hares = createHares(this.map, this.rng, this.params.hareCount);
       this.runNightPhase();
@@ -177,11 +196,19 @@ export class SimulationEngine {
     this.dog.gpsPos = { ...this.dog.pos };
     this.dog.gpsTrack = [{ x: this.dog.pos.x, y: this.dog.pos.y, timeSec: this.timeSec, barkRate: 0 }];
 
-    this.addLog(
-      'METSASTAJA',
-      `Saavuit metsästysalueelle (${this.map.presetNameFi}, ${this.weather.nameFi}). Koira on kytkettynä.`,
-      false
-    );
+    if (this.mode === 'AJOKOE') {
+      this.addLog(
+        'METSASTAJA',
+        `Saavuit koemaastoon (${this.map.presetNameFi}, ${this.weather.nameFi}). Ajokoe (AJOK) alkaa kytketyllä koiralla.`,
+        false
+      );
+    } else {
+      this.addLog(
+        'METSASTAJA',
+        `Saavuit metsästysalueelle (${this.map.presetNameFi}, ${this.weather.nameFi}). Koira on kytkettynä.`,
+        false
+      );
+    }
   }
 
   /**
@@ -196,6 +223,8 @@ export class SimulationEngine {
     this.activeEncounter = null;
     this.shotRecords = [];
     this.isDayEnded = false;
+    this.mode = 'METSASTYS';
+    this.trial = null;
     this.stats = {
       dogDistanceM: 0,
       searchTimeSec: 0,
@@ -450,8 +479,12 @@ export class SimulationEngine {
       }
     }
 
-    // 3b. Päivitä tai käynnistä ampumatilanne
-    this.updateHuntingEncounters();
+    // 3b. Päivitä tai käynnistä ampumatilanne (ei ajokokeessa)
+    if (this.mode !== 'AJOKOE') {
+      this.updateHuntingEncounters();
+    } else {
+      this.activeEncounter = null;
+    }
 
     // 4. Päivitä koira
     const prevDogPos = { ...this.dog.pos };
@@ -472,7 +505,7 @@ export class SimulationEngine {
         const prop = this.map.computeSoundPropagation(pos, this.hunter.pos, this.weather.windDirRad, this.weather.windSpeedMs);
         const maxHearM = (450 + this.dog.traits.haukunKuuluvuus * 950) * prop;
         if (dist <= maxHearM) {
-          this.audioCallbacks.onBark?.(pos, intensity, mode, dist, bearing, prop);
+          this.audioCallbacks.onBark?.(pos, intensity, mode, dist, bearing, prop, this.dog.traits.haukunSointu ?? 0.72);
           // Jos ajohaukku kuuluu kohtuullisen läheltä (< 450 m), voidaan pyytää automaattista hidastusta
           if (this.params.autoSlowdownOnDrive && (mode === 'AJO' || mode === 'YLOSOTTO') && dist < 450) {
             this.autoSlowdownRequested = true;
@@ -521,6 +554,21 @@ export class SimulationEngine {
       }
     }
     if (this.dog.mode === 'HUKKA' || this.dog.mode === 'HUKKATYOSKENTELY') this.stats.lossTimeSec += dtSec;
+
+    // 4b. Ajokokeen eteneminen ja tuomariarvostelu
+    if (this.mode === 'AJOKOE' && this.trial && !this.isDayEnded) {
+      stepTrial(this.trial, {
+        dtSec,
+        timeSec: this.timeSec,
+        dog: this.dog,
+        hares: this.hares,
+        map: this.map,
+        onLog: (cat, msg, devOnly) => this.addLog(cat, msg, devOnly),
+        onTrialFinished: () => {
+          this.isDayEnded = true;
+        },
+      });
+    }
 
     // Auto-hidastus jos koira lähestyy metsästäjää selvästi (< 90 m)
     const dogToHunter = Math.hypot(this.dog.pos.x - this.hunter.pos.x, this.dog.pos.y - this.hunter.pos.y);
@@ -910,7 +958,7 @@ export class SimulationEngine {
   }
 
   fireShot(isAuto = false): ShotRecord | null {
-    if (!this.activeEncounter || this.isDayEnded) return null;
+    if (this.mode === 'AJOKOE' || !this.activeEncounter || this.isDayEnded) return null;
     const hare = this.hares.find((h) => h.profile.id === this.activeEncounter?.hareId);
     if (!hare || hare.isHarvested) {
       this.activeEncounter = null;
@@ -1051,7 +1099,7 @@ export class SimulationEngine {
   }
 
   dispatchRaccoonDog(animalId?: string): ShotRecord | null {
-    if (this.isDayEnded) return null;
+    if (this.mode === 'AJOKOE' || this.isDayEnded) return null;
     const target = animalId
       ? this.hares.find((h) => h.profile.id === animalId && !h.isHarvested && h.profile.species === 'SUPIKOIRA')
       : this.getBayedRaccoonDogForHunter();
@@ -1230,7 +1278,79 @@ export class SimulationEngine {
 
   endDay(): void {
     this.isDayEnded = true;
-    this.addLog('METSASTAJA', 'Päätit metsästyspäivän.', false);
+    if (this.mode === 'AJOKOE' && this.trial && this.trial.phase !== 'SULJETTU' && this.trial.phase !== 'VALMIS') {
+      this.trial.phase = 'VALMIS';
+      this.addLog('METSASTAJA', 'Päätit ajokokeen ja tuomarit kokosivat koepöytäkirjan.', false);
+    } else {
+      this.addLog('METSASTAJA', 'Päätit metsästyspäivän.', false);
+    }
+  }
+
+  moveHunterToHeat2Sector(): boolean {
+    if (this.mode !== 'AJOKOE' || !this.trial || this.trial.phase !== 'ODOTTAA_2_ERAA' || this.dog.mode !== 'KYTKETTYNA') {
+      return false;
+    }
+    const refPos = this.trial.heat1SitePos ?? this.hunter.pos;
+    // Etsi hyvä tienvarsipiste vähintään 700 m päässä 1. erän jäniksestä, mieluiten toisen jäniksen elinalueen läheltä
+    const otherHares = this.hares.filter(
+      (h) =>
+        h.profile.id !== this.trial?.heat1HareId &&
+        (h.profile.species === 'METSAJANIS' || h.profile.species === 'RUSAKKO' || !h.profile.species)
+    );
+    let bestPt: Vec2 | null = null;
+    let bestScore = -Infinity;
+
+    for (const road of this.map.roads) {
+      for (const pt of road.points) {
+        if (pt.x < 160 || pt.x > 2840 || pt.y < 160 || pt.y > 2840) continue;
+        const distFromHeat1 = Math.hypot(pt.x - refPos.x, pt.y - refPos.y);
+        if (distFromHeat1 < 700) continue;
+        let nearestOther = 9999;
+        for (const oh of otherHares) {
+          const d = Math.hypot(pt.x - oh.pos.x, pt.y - oh.pos.y);
+          if (d < nearestOther) nearestOther = d;
+        }
+        // Ihanteellinen siirto 220–550 m päähän uuden jäniksen tuntumaan, ei suoraan päälle
+        const idealScore =
+          nearestOther < 900 ? 1000 - Math.abs(nearestOther - 320) : 400 - nearestOther * 0.2;
+        if (idealScore > bestScore) {
+          bestScore = idealScore;
+          bestPt = pt;
+        }
+      }
+    }
+
+    if (!bestPt) {
+      const angle = Math.atan2(1500 - refPos.y, 1500 - refPos.x);
+      bestPt = this.map.clampToWorld(
+        {
+          x: refPos.x + Math.cos(angle) * 900,
+          y: refPos.y + Math.sin(angle) * 900,
+        },
+        140
+      );
+    }
+
+    this.hunter.pos = { ...bestPt };
+    this.hunter.targetPos = null;
+    this.hunter.speedMs = 0;
+    this.hunter.path.push({ ...bestPt });
+    this.dog.pos = { ...bestPt };
+    this.dog.gpsPos = { ...bestPt };
+    this.dog.activeHareId = null;
+    this.dog.visitedNodeIds.clear();
+    this.dog.gpsTrack.push({ x: bestPt.x, y: bestPt.y, timeSec: this.timeSec, barkRate: 0 });
+    this.addLog(
+      'METSASTAJA',
+      'Siirryit tuomariryhmän kanssa uuteen maastonkohtaan 2. erää varten.',
+      false
+    );
+    return true;
+  }
+
+  getTrialResult(): TrialResult | undefined {
+    if (this.mode !== 'AJOKOE' || !this.trial) return undefined;
+    return finalizeTrialResult(this.trial, this.dog, this.stats, this.timeSec);
   }
 
   consumeAutoSlowdownRequest(): boolean {
@@ -1278,6 +1398,7 @@ export class SimulationEngine {
     ).length;
 
     return {
+      mode: this.mode,
       seed: this.seed,
       mapId: this.map.presetId,
       mapNameFi: this.map.presetNameFi,
@@ -1305,6 +1426,7 @@ export class SimulationEngine {
       raccoonDogsDispatched,
       dogFinalFatigue: this.dog.fatigue,
       totalBarks: this.dog.barksTotal,
+      trialResult: this.getTrialResult(),
     };
   }
 
@@ -1324,6 +1446,7 @@ export class SimulationEngine {
   exportSnapshot(): EngineSnapshot {
     const { visitedNodeIds, ...dogRest } = this.dog;
     return {
+      mode: this.mode,
       seed: this.seed,
       mapId: this.map.presetId,
       rngState: this.rng.getState(),
@@ -1341,6 +1464,7 @@ export class SimulationEngine {
       logs: this.logs,
       activeEncounter: this.activeEncounter,
       shotRecords: this.shotRecords,
+      trial: this.trial ? structuredClone(this.trial) : null,
       scent: this.scent.exportSnapshot(),
       timeSec: this.timeSec,
       startTimeSec: this.startTimeSec,
@@ -1355,6 +1479,7 @@ export class SimulationEngine {
   }
 
   static fromSnapshot(snapshot: EngineSnapshot, audioCallbacks: AudioCallbacks = {}): SimulationEngine {
+    const mode: HuntMode = snapshot.mode ?? 'METSASTYS';
     const engine = new SimulationEngine(
       snapshot.seed,
       snapshot.weather,
@@ -1362,7 +1487,8 @@ export class SimulationEngine {
       snapshot.dog.traits,
       audioCallbacks,
       true,
-      snapshot.mapId ?? 'salokangas'
+      snapshot.mapId ?? 'salokangas',
+      mode
     );
     engine.rng.setState(snapshot.rngState);
     engine.hares = snapshot.hares;
@@ -1377,6 +1503,7 @@ export class SimulationEngine {
     engine.logs = snapshot.logs ?? [];
     engine.activeEncounter = snapshot.activeEncounter ?? null;
     engine.shotRecords = snapshot.shotRecords ?? [];
+    engine.trial = snapshot.trial ?? (mode === 'AJOKOE' ? createInitialTrialState(snapshot.weather, snapshot.dog.barksTotal) : null);
     engine.scent.importSnapshot(snapshot.scent);
     engine.timeSec = snapshot.timeSec;
     engine.startTimeSec = snapshot.startTimeSec;
@@ -1395,6 +1522,7 @@ export class SimulationEngine {
 }
 
 export interface EngineSnapshot {
+  mode?: HuntMode;
   seed: number;
   mapId?: MapPresetId;
   rngState: number;
@@ -1409,6 +1537,7 @@ export interface EngineSnapshot {
   logs: EventLogEntry[];
   activeEncounter: HuntingEncounter | null;
   shotRecords: ShotRecord[];
+  trial?: TrialLiveState | null;
   scent: { nextNodeId: number; nodes: unknown[][] };
   timeSec: number;
   startTimeSec: number;

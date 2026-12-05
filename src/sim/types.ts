@@ -181,8 +181,12 @@ export interface DogTraits {
   ajonopeus: number;          // 0..1 (ajovauhti, m/s skaalautuu)
   ajovarmuus: number;         // 0..1 (kuinka hyvin pysyy tiukalla jäljellä tekemättä yliheittoja)
   hukkatyoskentely: number;   // 0..1 (kyky selvittää hukka systemaattisesti)
+  tietyoskentely?: number;    // 0..1 (kyky ajaa ja selvittää tiellä/ojalla katkeavaa jälkeä)
   haukkuherkkyys: number;     // 0..1 (kuinka herkästi antaa ääntä yöjäljellä / ajossa / hukalla)
   haukunKuuluvuus: number;    // 0..1 (äänen kantavuus metreinä)
+  haukunSointu?: number;      // 0..1 (äänen soinnukkuus, laatu ja sukupuolileima)
+  haukunKertovuus?: number;   // 0..1 (kyky ilmaista haukulla ajotuntumaa ja etäisyyttä)
+  rehellisyys?: number;       // 0..1 (äänenannon rehellisyys: ehkäisee haku- ja ajolöysyyttä)
   metsastysinto: number;      // 0..1 (halu hakea ja jatkaa haun jälkeen)
   sitkeys: number;            // 0..1 (kuinka kauan jaksaa yrittää hukkaa ennen luovutusta)
   tottelevaisuus: number;     // 0..1 (vastaako kutsuun ajon tai haun aikana)
@@ -233,6 +237,8 @@ export interface DogState {
   barkTimerSec: number;
   lastBarkTimeSec: number;
   lastBarkIntensity: number;  // 0..1
+  lastBarkAgeSec?: number;
+  lastBarkMode?: DogStateMode;
   barksTotal: number;
   // GPS-kaulapanta (päivittyy määräajoin, ei reaaliaikaisesti!)
   gpsLastPingSec: number;
@@ -301,6 +307,97 @@ export interface EventLogEntry {
   devOnly: boolean;
 }
 
+export type HuntMode = 'METSASTYS' | 'AJOKOE';
+
+export type TrialPhase =
+  | 'ODOTTAA_1_ERAA'
+  | 'HAKU_1'
+  | 'AJO_1'
+  | 'KYTKEMINEN_1'
+  | 'ODOTTAA_2_ERAA'
+  | 'HAKU_2'
+  | 'AJO_2'
+  | 'VALMIS'
+  | 'SULJETTU';
+
+export type TrialPrizeClass = 'AJOK-1' | 'AJOK-2' | 'AJOK-3' | 'AJOK-0' | 'SULJETTU';
+
+export interface TrialHeatRecord {
+  heatNumber: 1 | 2;
+  hareId: string | null;
+  species: HareSpecies | null;
+  searchDurationSec: number;
+  jumpAtSec: number | null;
+  startedAtSec: number | null;
+  endedAtSec: number | null;
+  totalHeatElapsedSec: number;
+  approvedDriveSec: number;
+  over5MinLossSec: number;
+  over5MinLossesCount: number;
+  shortLossesCount: number;
+  barksInHeat: number;
+  endReasonFi: string;
+}
+
+export interface TrialExtraRatings {
+  metsastysinto: number;      // 1..5
+  haukunKuuluvuus: number;    // 1..5
+  haukunSointu: number;       // 1..5
+  haukunKertovuus: number;    // 1..5
+  tietyoskentely: number;     // 1..5
+  hukkatyoskentely: number;   // 1..5
+  yleisvaikutus: number;      // 1..5
+}
+
+export interface TrialResult {
+  snowCondition: 'PALJAS_MAA' | 'LUMIKELI';
+  heats: [TrialHeatRecord, TrialHeatRecord];
+  totalSearchUsedSec: number;
+  remainingSearchSec: number;
+  totalApprovedDriveMin: number;
+  driveTimePoints: number;          // 0..70
+  hakuPoints: number;               // 0..10
+  haukkuPoints: number;             // 0..10
+  ajotaitoPoints: number;           // 0..10
+  propertyPointsTotal: number;      // 0..30
+  hakuloisyysPenalty: number;       // 0..10
+  ajoloisyysPenalty: number;        // 0..10
+  totalPenaltyPoints: number;
+  totalScore: number;               // 0..100
+  prizeClass: TrialPrizeClass;
+  extraRatings: TrialExtraRatings;
+  disqualified: boolean;
+  disqualificationReasonFi?: string;
+  judgeNotesFi: string[];
+}
+
+export interface TrialLiveState {
+  phase: TrialPhase;
+  snowCondition: 'PALJAS_MAA' | 'LUMIKELI';
+  totalSearchBudgetSec: number;
+  searchUsedSec: number;
+  heats: [TrialHeatRecord, TrialHeatRecord];
+  activeHeatIndex: 0 | 1;
+  currentGapSec: number;
+  currentGapIsLoss: boolean;
+  inApprovedDrive: boolean;
+  hakuloisyysScoreSec: number;
+  ajoloisyysScoreSec: number;
+  foxDriveSec: number;
+  supiDisturbanceSec: number;
+  disqualified: boolean;
+  disqualificationReasonFi?: string;
+  heat1HareId: string | null;
+  heat1SitePos: Vec2 | null;
+  heat1PromptedFull: boolean;
+  heat2SameHareWarned: boolean;
+  lastBarkCounted: number;
+  barksSinceLastStep: number;
+  driveVoiceQualitySamples: number[];
+  roadWorkSuccesses: number;
+  roadWorkLosses: number;
+}
+
 /**
  * Kehittäjätilassa säädettävät simulaatioparametrit.
  */
@@ -344,6 +441,7 @@ export interface ShotRecord {
 }
 
 export interface DaySummary {
+  mode?: HuntMode;
   seed: number;
   mapId?: MapPresetId;
   mapNameFi?: string;
@@ -371,10 +469,12 @@ export interface DaySummary {
   raccoonDogsDispatched?: number;
   dogFinalFatigue: number;
   totalBarks: number;
+  trialResult?: TrialResult;
 }
 
 export interface HuntLogEntry {
   id: string;
+  mode?: HuntMode;
   createdAtMs: number;
   dogId: string;
   dogName: string;
@@ -403,6 +503,7 @@ export interface HuntLogEntry {
   totalBarks: number;
   improvementsFi: string[];
   isUnofficial?: boolean;
+  trialResult?: TrialResult;
 }
 
 export interface KennelDog {

@@ -24,8 +24,13 @@ interface TranslationDict {
   manageKennel: string;
   ageYearsShort: (age: number) => string;
   huntsAndDriveShort: (hunts: number, barkMin: number) => string;
+  huntModeLabel: string;
+  modeHuntBtn: string;
+  modeTrialBtn: string;
+  trialRulesSummary: string;
   resumeHuntBtn: string;
   startHuntBtn: (dogName: string) => string;
+  startTrialBtn: (dogName: string) => string;
 
   // Kennel
   myKennelCount: (count: number) => string;
@@ -46,6 +51,8 @@ interface TranslationDict {
   diaryDistance: string;
   unofficialBadge: string;
   diaryUnofficialNote: string;
+  diaryTrialTag: string;
+  kennelAjok1Count: (n: number) => string;
   kennelModalTitle: string;
   kennelModalSubtitle: string;
   closeBtn: string;
@@ -81,6 +88,7 @@ interface TranslationDict {
   unmuteTitle: string;
   devModeBtn: string;
   endDayBtn: string;
+  endTrialBtn: string;
 
   // Map Tools & Hover
   zoomInTitle: string;
@@ -204,6 +212,37 @@ interface TranslationDict {
   inspectRoutesBtn: string;
   newHuntingDayBtn: string;
 
+  // AJOK Field Trial (live HUD & Scorecard)
+  trialPanelTitle: string;
+  trialSearchBudget: string;
+  trialHeatLabel: (n: 1 | 2) => string;
+  trialActiveGap: string;
+  trialMoveToHeat2Btn: string;
+  trialMoveToHeat2Hint: string;
+  trialFoxWarning: (min: number) => string;
+  trialSupiWarning: (min: number) => string;
+  trialFaultPenaltyLive: (hakuPen: number, ajoPen: number) => string;
+  trialScorecardTitle: string;
+  trialPrizeLabel: string;
+  trialTotalPoints: string;
+  trialDrivePoints: string;
+  trialSearchPoints: string;
+  trialVoicePoints: string;
+  trialDriveSkillPoints: string;
+  trialSearchLoosePenalty: string;
+  trialDriveLoosePenalty: string;
+  trialOver5Losses: (n: number, min: number) => string;
+  trialExtraRatingsTitle: string;
+  trialAttrInto: string;
+  trialAttrAudibility: string;
+  trialAttrTone: string;
+  trialAttrExpressive: string;
+  trialAttrRoad: string;
+  trialAttrLoss: string;
+  trialAttrGeneral: string;
+  trialJudgeNotesTitle: string;
+  trialUnofficialNotice: string;
+
   // Developer Panel
   devDogAiState: string;
   devTrueSpeed: string;
@@ -249,8 +288,14 @@ const FI_DICT: TranslationDict = {
   manageKennel: 'Hallinnoi tarhaa →',
   ageYearsShort: (age) => `${age} v`,
   huntsAndDriveShort: (hunts, barkMin) => `${hunts} jahtia · ${barkMin} min ajoa`,
+  huntModeLabel: 'Päivän muoto',
+  modeHuntBtn: 'Metsästyspäivä',
+  modeTrialBtn: 'Ajokoe (AJOK)',
+  trialRulesSummary:
+    'Virallinen AJOK-koe: 2 × 120 min ajoerää, yhteensä 240 min hakuaikaa. Ei asetta — haku, haukku, ajotaito, rehellisyys ja tieominaisuudet arvostellaan pöytäkirjalle.',
   resumeHuntBtn: 'Jatka nykyistä jahtia',
   startHuntBtn: (dogName) => `Aloita metsästyspäivä (${dogName})`,
+  startTrialBtn: (dogName) => `Aloita ajokoe (${dogName})`,
 
   myKennelCount: (count) => `Oma koiratarha (${count})`,
   selectedSuffix: ' · valittu',
@@ -271,6 +316,8 @@ const FI_DICT: TranslationDict = {
   diaryDistance: 'Matka',
   unofficialBadge: 'Epävirallinen',
   diaryUnofficialNote: 'Kehittäjätila käytössä — ei kokemusta eikä saalista kirjattu.',
+  diaryTrialTag: 'Ajokoe (AJOK)',
+  kennelAjok1Count: (n) => `${n} × AJOK-1`,
   kennelModalTitle: 'Koiratarha ja jahtipäiväkirjat',
   kennelModalSubtitle: 'Tarkastele koirien sanallisia taitoja, kokemusta ja menneitä metsästyspäiviä.',
   closeBtn: 'Sulje',
@@ -304,6 +351,7 @@ const FI_DICT: TranslationDict = {
   unmuteTitle: 'Ota äänet käyttöön',
   devModeBtn: 'Kehittäjätila',
   endDayBtn: 'Lopeta päivä',
+  endTrialBtn: 'Päätä koe',
 
   zoomInTitle: 'Lähennä',
   zoomOutTitle: 'Loitonna',
@@ -431,6 +479,37 @@ const FI_DICT: TranslationDict = {
   inspectRoutesBtn: 'Tarkastele reittejä kartalla',
   newHuntingDayBtn: 'Uusi metsästyspäivä',
 
+  trialPanelTitle: 'Ajokoe (AJOK) · Maastokortti',
+  trialSearchBudget: 'Hakuaikaa jäljellä',
+  trialHeatLabel: (n) => `${n}. erä`,
+  trialActiveGap: 'Katkos / hukka',
+  trialMoveToHeat2Btn: 'Siirry 2. erän maastoon',
+  trialMoveToHeat2Hint: 'Koira on kytketty 1. erän jälkeen. Siirry uuteen maastonkohtaan ja laske koira irti 2. erään.',
+  trialFoxWarning: (min) => `Kettuajoa ${min}/30 min`,
+  trialSupiWarning: (min) => `Supiseisonta ${min}/15 min`,
+  trialFaultPenaltyLive: (hakuPen, ajoPen) => `Löysyysarvio: haku -${hakuPen} p · ajo -${ajoPen} p`,
+  trialScorecardTitle: 'AJOK-koepöytäkirja',
+  trialPrizeLabel: 'Palkinto',
+  trialTotalPoints: 'Yhteispisteet',
+  trialDrivePoints: 'Ajoaikapisteet (max 70)',
+  trialSearchPoints: 'Haku (1–10)',
+  trialVoicePoints: 'Haukku (1–10)',
+  trialDriveSkillPoints: 'Ajotaito (1–10)',
+  trialSearchLoosePenalty: 'Hakulöysyys (0–10)',
+  trialDriveLoosePenalty: 'Ajolöysyys (0–10)',
+  trialOver5Losses: (n, min) => `yli 5 min hukat: ${n} kpl (${min} min)`,
+  trialExtraRatingsTitle: 'Lisäominaisuudet (1–5)',
+  trialAttrInto: 'Metsästysinto',
+  trialAttrAudibility: 'Haukun kuuluvuus',
+  trialAttrTone: 'Haukun sointi',
+  trialAttrExpressive: 'Haukun kertovuus',
+  trialAttrRoad: 'Tie- ja estetyöskentely',
+  trialAttrLoss: 'Hukkatyöskentely',
+  trialAttrGeneral: 'Yleisvaikutus',
+  trialJudgeNotesTitle: 'Tuomarin lausunto',
+  trialUnofficialNotice:
+    'Kehittäjätila oli käytössä — koetulosta ei kirjata viralliseksi palkinnoksi eikä koiralle kerry kokemusta.',
+
   devDogAiState: 'Koiran sisäinen tekoälytila',
   devTrueSpeed: 'Todellinen vauhti',
   devFatigue: 'Väsymys',
@@ -475,8 +554,14 @@ const EN_DICT: TranslationDict = {
   manageKennel: 'Manage kennel →',
   ageYearsShort: (age) => `${age} yr`,
   huntsAndDriveShort: (hunts, barkMin) => `${hunts} hunts · ${barkMin} min drive`,
+  huntModeLabel: 'Session Mode',
+  modeHuntBtn: 'Hunting Day',
+  modeTrialBtn: 'Field Trial (AJOK)',
+  trialRulesSummary:
+    'Official AJOK trial: 2 × 120 min drive heats, 240 min total search budget. No firearm — search, voice, driving skill, honesty & road work are scored.',
   resumeHuntBtn: 'Resume current hunt',
   startHuntBtn: (dogName) => `Start Hunting Day (${dogName})`,
+  startTrialBtn: (dogName) => `Start AJOK Trial (${dogName})`,
 
   myKennelCount: (count) => `Your Kennel (${count})`,
   selectedSuffix: ' · selected',
@@ -497,6 +582,8 @@ const EN_DICT: TranslationDict = {
   diaryDistance: 'Distance',
   unofficialBadge: 'Unofficial',
   diaryUnofficialNote: 'Dev Mode used — no experience or harvest recorded.',
+  diaryTrialTag: 'AJOK Trial',
+  kennelAjok1Count: (n) => `${n} × AJOK-1`,
   kennelModalTitle: 'Kennel & Hunt Diaries',
   kennelModalSubtitle: 'Review each hound’s verbal skill profile, experience, and past hunting days.',
   closeBtn: 'Close',
@@ -530,6 +617,7 @@ const EN_DICT: TranslationDict = {
   unmuteTitle: 'Enable audio',
   devModeBtn: 'Dev Mode',
   endDayBtn: 'End Day',
+  endTrialBtn: 'End Trial',
 
   zoomInTitle: 'Zoom in',
   zoomOutTitle: 'Zoom out',
@@ -656,6 +744,37 @@ const EN_DICT: TranslationDict = {
   progressionNoBreakthrough: 'Hunt logged to the diary. No new skill breakthroughs rolled this time.',
   inspectRoutesBtn: 'Inspect routes on map',
   newHuntingDayBtn: 'New Hunting Day',
+
+  trialPanelTitle: 'AJOK Trial · Field Card',
+  trialSearchBudget: 'Search budget left',
+  trialHeatLabel: (n) => `Heat ${n}`,
+  trialActiveGap: 'Active gap',
+  trialMoveToHeat2Btn: 'Move to Heat 2 Sector',
+  trialMoveToHeat2Hint: 'Hound leashed after Heat 1. Relocate to a fresh sector and release for Heat 2.',
+  trialFoxWarning: (min) => `Fox drive ${min}/30 min`,
+  trialSupiWarning: (min) => `Raccoon bay ${min}/15 min`,
+  trialFaultPenaltyLive: (hakuPen, ajoPen) => `Fault estimate: search -${hakuPen} · drive -${ajoPen}`,
+  trialScorecardTitle: 'AJOK Trial Scorecard',
+  trialPrizeLabel: 'Prize',
+  trialTotalPoints: 'Total Score',
+  trialDrivePoints: 'Drive time points (max 70)',
+  trialSearchPoints: 'Search (1–10)',
+  trialVoicePoints: 'Voice (1–10)',
+  trialDriveSkillPoints: 'Driving skill (1–10)',
+  trialSearchLoosePenalty: 'Search looseness (0–10)',
+  trialDriveLoosePenalty: 'Drive looseness (0–10)',
+  trialOver5Losses: (n, min) => `>5 min losses: ${n} (${min} min)`,
+  trialExtraRatingsTitle: 'Extra Attributes (1–5)',
+  trialAttrInto: 'Hunting drive',
+  trialAttrAudibility: 'Voice audibility',
+  trialAttrTone: 'Voice tone',
+  trialAttrExpressive: 'Voice expressiveness',
+  trialAttrRoad: 'Road & obstacle work',
+  trialAttrLoss: 'Check work',
+  trialAttrGeneral: 'General impression',
+  trialJudgeNotesTitle: 'Judge Remarks',
+  trialUnofficialNotice:
+    'Dev Mode was active — trial result is unofficial and awards no official prize or experience.',
 
   devDogAiState: 'Hound internal AI state',
   devTrueSpeed: 'True speed',

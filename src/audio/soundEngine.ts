@@ -72,7 +72,8 @@ export class SoundEngine {
     bearingRad: number,
     propagationFactor: number,
     intensity: number,
-    mode: DogStateMode
+    mode: DogStateMode,
+    toneQuality = 0.72
   ): void {
     if (!this.enabled || !this.ctx || !this.masterGain) return;
     if (this.ctx.state === 'suspended') return;
@@ -113,9 +114,10 @@ export class SoundEngine {
       return;
     }
 
-    // Synteettinen suomenajokoiran kaksois-/yksittäishaukku (formantti + rintaääni)
+    // Synteettinen suomenajokoiran kaksois-/yksittäishaukku (formantti + rintaääni + sointuvuus)
     const isDouble =
-      (mode === 'AJO' && Math.random() < 0.42) || (mode === 'SEISONTAHAUKKU' && Math.random() < 0.55);
+      (mode === 'AJO' && Math.random() < 0.34 + toneQuality * 0.18) ||
+      (mode === 'SEISONTAHAUKKU' && Math.random() < 0.55);
     const count = isDouble ? 2 : 1;
 
     for (let i = 0; i < count; i++) {
@@ -123,10 +125,11 @@ export class SoundEngine {
       const dur =
         mode === 'YLOSOTTO' || mode === 'SEISONTAHAUKKU'
           ? 0.11 + Math.random() * 0.03
-          : 0.14 + Math.random() * 0.05;
+          : 0.13 + toneQuality * 0.04 + Math.random() * 0.04;
       const baseFreq =
         (mode === 'YLOSOTTO' ? 285 : mode === 'SEISONTAHAUKKU' ? 270 : mode === 'HUKKATYOSKENTELY' ? 235 : 255) +
-        (Math.random() - 0.5) * 32;
+        (toneQuality - 0.7) * 26 +
+        (Math.random() - 0.5) * 30;
 
       const osc1 = this.ctx.createOscillator();
       const osc2 = this.ctx.createOscillator();
@@ -140,8 +143,8 @@ export class SoundEngine {
 
       const formant = this.ctx.createBiquadFilter();
       formant.type = 'bandpass';
-      formant.frequency.setValueAtTime(720 + Math.random() * 180, t0);
-      formant.Q.setValueAtTime(2.6, t0);
+      formant.frequency.setValueAtTime(700 + toneQuality * 90 + Math.random() * 140, t0);
+      formant.Q.setValueAtTime(2.2 + toneQuality * 1.1, t0);
 
       const env = this.ctx.createGain();
       const peak = gainLevel * (i === 0 ? 1 : 0.78);

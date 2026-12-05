@@ -186,6 +186,12 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
                     </div>
                     <div className="mt-0.5 font-mono text-[10px] text-[#66726A] tabular-nums">
                       {t.kennelRowStats(dog.huntsCount, barkMin, dog.totalHarvested)}
+                      {(() => {
+                        const ajok1Count = dog.history.filter(
+                          (h) => !h.isUnofficial && h.trialResult?.prizeClass === 'AJOK-1'
+                        ).length;
+                        return ajok1Count > 0 ? ` · ${t.kennelAjok1Count(ajok1Count)}` : '';
+                      })()}
                     </div>
                   </button>
                   {kennel.dogs.length > 1 && (
@@ -366,6 +372,13 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
                         {formatDateLoc(entry.createdAtMs, lang)} · {entry.mapNameFi ? `${entry.mapNameFi} · ` : ''}
                         {getWeatherNameFromFi(entry.weatherNameFi, lang)}
                       </span>
+                      {entry.mode === 'AJOKOE' && (
+                        <span className="rounded border border-[#2F5233]/30 bg-[#EDF3EE] px-1.5 py-0.5 text-[10px] font-semibold text-[#2F5233]">
+                          {entry.trialResult && !entry.isUnofficial
+                            ? `${entry.trialResult.prizeClass} · ${entry.trialResult.totalScore.toFixed(2)} p`
+                            : t.diaryTrialTag}
+                        </span>
+                      )}
                       {entry.isUnofficial && (
                         <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-semibold text-[#92400E]">
                           {t.unofficialBadge}
@@ -377,11 +390,22 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
                     </span>
                   </div>
                   <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[11px] text-[#434D46] tabular-nums">
-                    <span>{t.diaryDriveMinutes}: {formatDurationLoc(entry.barkingDriveTimeSec, lang)}</span>
-                    <span>{t.diaryJumps}: {entry.jumpsCount}</span>
-                    <span>{t.diaryLosses}: {entry.solvedLossesCount}/{entry.lossesCount}</span>
-                    <span>{t.diaryHarvests}: {entry.isUnofficial ? '—' : entry.harvestedCount}</span>
-                    <span>{t.diaryDistance}: {(entry.dogDistanceM / 1000).toFixed(1)} km</span>
+                    {entry.mode === 'AJOKOE' && entry.trialResult && !entry.isUnofficial ? (
+                      <>
+                        <span>{t.trialHeatLabel(1)}: {Math.min(120, Math.round(entry.trialResult.heats[0].approvedDriveSec / 60))} min</span>
+                        <span>{t.trialHeatLabel(2)}: {Math.min(120, Math.round(entry.trialResult.heats[1].approvedDriveSec / 60))} min</span>
+                        <span>{t.diaryJumps}: {entry.jumpsCount}</span>
+                        <span>{t.diaryDistance}: {(entry.dogDistanceM / 1000).toFixed(1)} km</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>{t.diaryDriveMinutes}: {formatDurationLoc(entry.barkingDriveTimeSec, lang)}</span>
+                        <span>{t.diaryJumps}: {entry.jumpsCount}</span>
+                        <span>{t.diaryLosses}: {entry.solvedLossesCount}/{entry.lossesCount}</span>
+                        <span>{t.diaryHarvests}: {entry.isUnofficial ? '—' : entry.harvestedCount}</span>
+                        <span>{t.diaryDistance}: {(entry.dogDistanceM / 1000).toFixed(1)} km</span>
+                      </>
+                    )}
                   </div>
                   {entry.isUnofficial ? (
                     <div className="mt-1.5 border-t border-[#EFE4C4] pt-1.5 text-[11px] text-[#92400E]">

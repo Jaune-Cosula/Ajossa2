@@ -11,6 +11,7 @@ import {
   TerrainType,
   TestScenarioId,
   TrackInspectionResult,
+  TrialPhase,
 } from '../sim/types';
 import { formatDuration, getWindDirectionNameFi, TERRAIN_TABLE } from '../sim/weather';
 
@@ -160,8 +161,12 @@ const SKILL_LABEL_EN: Record<string, string> = {
   style: 'Trailing style',
   speed: 'Drive pace',
   driveSure: 'Line steadiness',
-  bark: 'Voice looseness',
   loss: 'Check work',
+  road: 'Road & obstacle work',
+  bark: 'Voice looseness',
+  voiceTone: 'Voice tone & audibility',
+  voiceExpr: 'Voice expressiveness',
+  honesty: 'Voice honesty',
   grit: 'Grit & drive passion',
   obedience: 'Obedience',
   predator: 'Predator drive',
@@ -192,15 +197,32 @@ const SKILL_RATING_EN: Record<string, string> = {
   'Kohtalainen, yliheittoja sattuu': 'Moderate, prone to overshooting turns',
   'Hapuileva tiukoissa käännöksissä': 'Tentative on sharp turns',
 
+  'Erinomainen hukkien selvittäjä': 'Exceptional check solver',
+  'Varma ja järjestelmällinen': 'Steady and methodical',
+  'Selvittää helpoimmat hukat': 'Solves straightforward checks',
+  'Hakee vielä rutiinia hukilla': 'Still building check-work routine',
+
+  'Erinomainen tie- ja ojatyöskentelijä': 'Exceptional road and ditch worker',
+  'Varma kovilla alustoilla': 'Steady on hard surfaces',
+  'Selvittää lyhyet tieosuudet': 'Handles short road sections',
+  'Vaikeuksissa teillä ja ojissa': 'Struggles on roads and ditches',
+
   'Herkkähaukkuinen': 'Free-tongued (loose)',
   'Maltillinen herättelijä': 'Measured cold-trailer',
   'Tiukahko, haukkuu vain tuoretta': 'Tight-voiced, barks mostly on fresh scent',
   'Erittäin tiukka': 'Very tight-voiced',
 
-  'Erinomainen hukkien selvittäjä': 'Exceptional check solver',
-  'Varma ja järjestelmällinen': 'Steady and methodical',
-  'Selvittää helpoimmat hukat': 'Solves straightforward checks',
-  'Hakee vielä rutiinia hukilla': 'Still building check-work routine',
+  'Erittäin kuuluva ja sointuva haukku': 'Very far-carrying, resonant voice',
+  'Hyvin kuuluva ja miellyttävä ääni': 'Clear, pleasant carrying voice',
+  'Kohtalainen kuuluvuus': 'Moderate audibility',
+
+  'Erittäin kertova, erottelee etäisyyden': 'Highly expressive, conveys quarry gap',
+  'Kertova ja rytmikäs': 'Expressive and rhythmic',
+  'Yksitoikkoisempi äänenanto': 'More monotonous delivery',
+
+  'Täysin rehellinen ilman löysyyttä': 'Completely honest with zero looseness',
+  'Luotettava, harvoin ylilyöntejä': 'Trustworthy, rarely over-gives tongue',
+  'Alttiimpi haku- tai ajolöysyydelle': 'More prone to search or drive looseness',
 
   'Periksiantamaton työmyyrä': 'Relentless worker',
   'Sitkeä ja innokas': 'Persistent and eager',
@@ -596,14 +618,65 @@ export function translateSimText(textFi: string, lang: Language): string {
     'Lopetit seisontahaukussa olleen supikoiran. Koira vapautui jatkamaan hakua.':
       'Dispatched the bayed raccoon dog. The hound resumed searching.',
     'Päätit metsästyspäivän.': 'You ended the hunting day.',
+    'Päätit ajokokeen ja tuomarit kokosivat koepöytäkirjan.':
+      'You ended the trial and the judges compiled the scorecard.',
+    'Siirryit tuomariryhmän kanssa uuteen maastonkohtaan 2. erää varten.':
+      'Relocated with the judging panel to a fresh terrain sector for Heat 2.',
     'Koira kuuli kutsun ja kääntyi palaamaan.': 'Hound heard the recall and turned to return.',
     'Maastossa ei erotu jäniksen jälkiä tällä kohdalla.': 'No hare tracks visible at this spot.',
     'Haku sai lisää varmuutta ja laajuutta.': 'Search gained extra confidence and range.',
     'Vainun käyttö ja yöjäljen selvitys terävöityivät.': 'Scenting and night-trail work sharpened.',
     'Ajovarmuus ja uralla pysyminen paranivat.': 'Drive steadiness and line-holding improved.',
     'Hukkatyöskentely sai lisää järjestelmällisyyttä.': 'Check work became more methodical.',
+    'Tie- ja ojatyöskentely sai lisää varmuutta.': 'Road and ditch work gained extra steadiness.',
+    'Haukun kertovuus ja ajon rytmin erottelu tarkentuivat.': 'Voice expressiveness and pace tracking sharpened.',
+    'Äänenannon rehellisyys ja jäljen varmistus paranivat.': 'Voice honesty and track verification improved.',
     'Sitkeys ja fyysinen kestävyys vahvistuivat.': 'Grit and physical stamina grew stronger.',
     'Yhteistyö ja kuuliaisuus paranivat.': 'Cooperation and responsiveness improved.',
+
+    // Ajokoe (AJOK) tuomarin lokit, sulkusyyt ja lausunnot
+    'Tuomari: Koira ajaa kettua jäniskokeessa! Kutsu koira pois ennen 30 minuutin sulkurajaa.':
+      'Judge: Hound is driving a red fox in a hare trial! Recall before the 30-minute disqualification limit.',
+    'Tuomari: Kettuajo lähestyy 20 minuuttia — kutsu koira heti pois tai koe suljetaan 30 minuutissa!':
+      'Judge: Fox drive approaching 20 minutes — recall immediately or the trial ends at 30 minutes!',
+    'Tuomari: Koira jäi supikoiran seisontahaukkuun. Kutsu koira pois jatkaaksesi jäniskoetta.':
+      'Judge: Hound stopped to bay a raccoon dog. Recall it to resume the hare trial.',
+    'Tuomari: 1. erän haku alkoi (kokonaishakuaika 240 min).':
+      'Judge: Heat 1 search started (240 min total search budget).',
+    'Tuomari: 240 minuutin kokonaishakuaika kului umpeen. Koe päättyi.':
+      'Judge: 240-minute total search budget expired. Trial ended.',
+    'Tuomari: Koira nosti 1. erässä jo ajetun saman jäniksen — kytke ja siirry uuteen maastonkohtaan toista erää varten.':
+      'Judge: Hound jumped the same hare driven in Heat 1 — leash and relocate to a fresh sector for Heat 2.',
+    'Tuomari: 1. ajoerä alkoi! Erän enimmäisaika on 120 minuuttia.':
+      'Judge: Heat 1 drive started! Maximum heat duration is 120 minutes.',
+    'Tuomari: 2. ajoerä alkoi! Erän enimmäisaika on 120 minuuttia.':
+      'Judge: Heat 2 drive started! Maximum heat duration is 120 minutes.',
+    'Tuomari: 2. erä päätetty. Koe on päättynyt.': 'Judge: Heat 2 ended. Trial is complete.',
+    'Tuomari: 2. erä päättyi hukkaan. Koe on päättynyt.': 'Judge: Heat 2 ended on a loss. Trial is complete.',
+    'Tuomari: Koira kytketty 1. erän jälkeen. Siirry 2. erän maastoon ja laske koira irti.':
+      'Judge: Hound leashed after Heat 1. Relocate to the Heat 2 sector and release.',
+    'Väärän riistan (ketun) ajo ylitti 30 minuuttia.': 'Wrong-game (red fox) drive exceeded 30 minutes.',
+    'Koira jäi supikoiran seisontahaukkuun yli 15 minuutiksi eikä irronnut kokeeseen.':
+      'Hound stayed baying a raccoon dog over 15 minutes without returning to the trial.',
+    'Koira suljettiin vakavan hakulöysyyden vuoksi (10 tappiopistettä).':
+      'Hound disqualified for severe search looseness (10 penalty pts).',
+    'Koira suljettiin vakavan ajolöysyyden vuoksi (10 tappiopistettä).':
+      'Hound disqualified for severe drive looseness (10 penalty pts).',
+    'Hakuaika (240 min) päättyi': 'Search budget (240 min) expired',
+    'Ohjaaja kytki koiran erältä': 'Handler leashed hound off heat',
+    'Koira luopui hukalta ja siirtyi uuteen hakuun': 'Hound quit loss and resumed search',
+    '120 min eräaika täyttyi': '120 min heat limit reached',
+    'Koe päätetty': 'Trial ended',
+    'Kaksi täysipainoista ajoerää erinomaisella varmuudella.':
+      'Two full-length drive heats completed with outstanding reliability.',
+    'Kokeessa ei saavutettu hyväksyttyä jäniksen ajoerää.':
+      'No approved hare drive heat was achieved during the trial.',
+    'Äänenanto täysin rehellistä ilman löysyyshavaintoja.':
+      'Completely honest voice throughout with no looseness faults.',
+    'Kuuluva ja soinnukas haukku kertoi ajon kulun selkeästi.':
+      'Far-carrying, resonant voice communicated the drive line clearly.',
+    'Koira osoitti kiinnostusta myös ketun jäljelle kokeen aikana.':
+      'Hound also showed interest in a red fox trail during the trial.',
   };
   if (exactMap[textFi]) return exactMap[textFi];
 
@@ -611,6 +684,61 @@ export function translateSimText(textFi: string, lang: Language): string {
   let m = /^Saavuit metsästysalueelle \(([^,]+), ([^)]+)\)\. Koira on kytkettynä\.$/.exec(textFi);
   if (m) {
     return `Arrived at the hunting grounds (${m[1]}, ${translateWeatherNameInText(m[2])}). Hound is on leash.`;
+  }
+
+  m = /^Saavuit koemaastoon \(([^,]+), ([^)]+)\)\. Ajokoe \(AJOK\) alkaa kytketyllä koiralla\.$/.exec(textFi);
+  if (m) {
+    return `Arrived at the trial grounds (${m[1]}, ${translateWeatherNameInText(m[2])}). AJOK trial begins with hound on leash.`;
+  }
+
+  m = /^Tuomari \(SULKU\): (.+)$/.exec(textFi);
+  if (m) {
+    return `Judge (DISQUALIFIED): ${translateSimText(m[1], 'en')}`;
+  }
+
+  m = /^Koe suljettu: (.+)$/.exec(textFi);
+  if (m) {
+    return `Trial disqualified: ${translateSimText(m[1], 'en')}`;
+  }
+
+  m = /^Tuomari: 1\. erä päätetty \((\d+) min ajoa\)\. Voit nyt siirtyä ja laskea 2\. erään\.$/.exec(textFi);
+  if (m) {
+    return `Judge: Heat 1 ended (${m[1]} min drive). You may now relocate and release for Heat 2.`;
+  }
+
+  m = /^Tuomari: 1\. erä päättyi hukkaan \((\d+) min hyväksyttyä ajoa\)\. Koira siirtyi 2\. erän hakuun\.$/.exec(textFi);
+  if (m) {
+    return `Judge: Heat 1 ended on a loss (${m[1]} min approved drive). Hound switched to Heat 2 search.`;
+  }
+
+  m = /^Tuomari: 1\. ajoerä täysi \((\d+) \/ 120 min\)! Kutsu koira kiinni siirtyäksesi 2\. erään\.$/.exec(textFi);
+  if (m) {
+    return `Judge: Heat 1 full (${m[1]} / 120 min)! Recall and leash to move to Heat 2.`;
+  }
+
+  m = /^Tuomari: 2\. ajoerä täysi \((\d+) \/ 120 min\)! Koe on päättynyt\.$/.exec(textFi);
+  if (m) {
+    return `Judge: Heat 2 full (${m[1]} / 120 min)! Trial is complete.`;
+  }
+
+  m = /^Tuomari: 2\. erän haku alkoi \(jäljellä olevaa hakuaikaa (\d+) min\)\.$/.exec(textFi);
+  if (m) {
+    return `Judge: Heat 2 search started (${m[1]} min search budget remaining).`;
+  }
+
+  m = /^Kaksi ajettavaa löytyi; hyväksyttyä ajoaikaa kertyi yhteensä (\d+) minuuttia\.$/.exec(textFi);
+  if (m) {
+    return `Two hares jumped; approved drive time totaled ${m[1]} minutes.`;
+  }
+
+  m = /^Yksi ylösotto, hyväksyttyä ajoaikaa (\d+) minuuttia\.$/.exec(textFi);
+  if (m) {
+    return `One jump achieved, with ${m[1]} minutes of approved drive time.`;
+  }
+
+  m = /^Äänenannossa huomauttamista: hakulöysyys -(\d+) p, ajolöysyys -(\d+) p\.$/.exec(textFi);
+  if (m) {
+    return `Voice faults noted: search looseness -${m[1]} pts, drive looseness -${m[2]} pts.`;
   }
 
   // 3. Sighting & shot messages
@@ -859,6 +987,7 @@ export function translateSimText(textFi: string, lang: Language): string {
     [/^Yöjälki ja vainu kehittyi: (.+)\.$/, 'Night trail & nose'],
     [/^Ajovarmuus kehittyi: (.+)\.$/, 'Line steadiness'],
     [/^Hukkatyöskentely kehittyi: (.+)\.$/, 'Check work'],
+    [/^Tie- ja estetyöskentely kehittyi: (.+)\.$/, 'Road & obstacle work'],
     [/^Tottelevaisuus kehittyi: (.+)\.$/, 'Obedience'],
   ];
   for (const [re, label] of impMap) {
@@ -869,4 +998,35 @@ export function translateSimText(textFi: string, lang: Language): string {
   }
 
   return textFi;
+}
+
+export function getTrialPhaseLoc(phase: TrialPhase, lang: Language): string {
+  const fi: Record<TrialPhase, string> = {
+    ODOTTAA_1_ERAA: 'Odottaa 1. erän laskua',
+    HAKU_1: '1. erän haku',
+    AJO_1: '1. ajoerä',
+    KYTKEMINEN_1: '1. erä täysi — kytke koira',
+    ODOTTAA_2_ERAA: 'Odottaa 2. erän siirtoa / laskua',
+    HAKU_2: '2. erän haku',
+    AJO_2: '2. ajoerä',
+    VALMIS: 'Koe päättynyt',
+    SULJETTU: 'Koe suljettu',
+  };
+  const en: Record<TrialPhase, string> = {
+    ODOTTAA_1_ERAA: 'Ready for Heat 1 release',
+    HAKU_1: 'Heat 1 search',
+    AJO_1: 'Heat 1 drive',
+    KYTKEMINEN_1: 'Heat 1 full — leash hound',
+    ODOTTAA_2_ERAA: 'Ready for Heat 2 relocation / release',
+    HAKU_2: 'Heat 2 search',
+    AJO_2: 'Heat 2 drive',
+    VALMIS: 'Trial completed',
+    SULJETTU: 'Disqualified',
+  };
+  return lang === 'en' ? en[phase] : fi[phase];
+}
+
+export function getSnowConditionLoc(cond: 'PALJAS_MAA' | 'LUMIKELI', lang: Language): string {
+  if (lang === 'en') return cond === 'LUMIKELI' ? 'Snow cover' : 'Bare ground';
+  return cond === 'LUMIKELI' ? 'Lumikeli' : 'Paljas maa';
 }

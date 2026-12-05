@@ -32,8 +32,10 @@ import {
   getMoveDirectionLoc,
   getPassAssessmentLoc,
   getPassNameLoc,
+  getSnowConditionLoc,
   getTerrainNameLoc,
   getTrackInspectionLoc,
+  getTrialPhaseLoc,
   getWeatherNameFromFi,
   getWindDirectionLoc,
   translateSimText,
@@ -50,6 +52,7 @@ import {
 import { WORLD_SIZE_M } from './sim/terrain';
 import {
   DogTraits,
+  HuntMode,
   KennelDog,
   MapPresetId,
   PassAssessment,
@@ -88,6 +91,7 @@ export default function App() {
   const [showKennelModal, setShowKennelModal] = useState(false);
   const [hasActiveHunt, setHasActiveHunt] = useState(false);
   const [seed, setSeed] = useState(194501);
+  const [selectedMode, setSelectedMode] = useState<HuntMode>('METSASTYS');
   const [selectedMapId, setSelectedMapId] = useState<MapPresetId>('salokangas');
   const [selectedWeather, setSelectedWeather] = useState<WeatherPreset>(WEATHER_PRESETS[0]);
   const [kennel, setKennel] = useState<KennelState>(() => loadKennel());
@@ -298,6 +302,7 @@ export default function App() {
         pxPerMeter: 0.58,
       };
       setSeed(eng.seed);
+      setSelectedMode(eng.mode);
       setSelectedMapId(eng.map.presetId);
       setSelectedWeather(eng.weather);
       const restoredParams = {
@@ -423,7 +428,8 @@ export default function App() {
       weather: WeatherPreset,
       simParams: SimulationParams,
       dogTraits: DogTraits,
-      mapId: MapPresetId = 'salokangas'
+      mapId: MapPresetId = 'salokangas',
+      mode: HuntMode = 'METSASTYS'
     ) => {
       if (!soundRef.current) {
         soundRef.current = new SoundEngine();
@@ -440,7 +446,8 @@ export default function App() {
         dogTraits,
         buildAudioCallbacks(sound),
         false,
-        mapId
+        mapId,
+        mode
       );
 
       engineRef.current = eng;
@@ -756,7 +763,14 @@ export default function App() {
     devModeUsedInHuntRef.current = devAtStart;
     setDevModeUsedInHunt(devAtStart);
 
-    createNewEngine(seed, selectedWeather, params, selectedKennelDog.traits, selectedMapId);
+    createNewEngine(
+      seed,
+      selectedWeather,
+      params,
+      selectedKennelDog.traits,
+      selectedMapId,
+      selectedMode
+    );
     hasActiveHuntRef.current = true;
     setHasActiveHunt(true);
     setShowStartModal(false);
@@ -863,12 +877,21 @@ export default function App() {
 
   const trueDogDistM = engine && dog && hunter ? Math.hypot(dog.pos.x - hunter.pos.x, dog.pos.y - hunter.pos.y) : 0;
   const canLeash = dog ? dog.mode !== 'KYTKETTYNA' && trueDogDistM <= 28 : false;
+  const isTrial = engine?.mode === 'AJOKOE';
+  const trial = isTrial ? engine?.trial ?? null : null;
   const bayedSupi =
-    !replayMode && !engine?.isDayEnded && !engine?.activeEncounter
+    !isTrial && !replayMode && !engine?.isDayEnded && !engine?.activeEncounter
       ? engine?.getBayedRaccoonDogForHunter() ?? null
       : null;
 
   const publicLogs = engine ? engine.logs.filter((l) => !l.devOnly).slice(0, 20) : [];
+
+  const formatMmSs = (sec: number) => {
+    const s = Math.max(0, Math.floor(sec));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  };
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#ECEEE9] text-[#1A201C]">
@@ -1007,7 +1030,7 @@ export default function App() {
             }}
             className="rounded-lg bg-[#28312B] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1A201C] whitespace-nowrap shrink-0"
           >
-            {t.endDayBtn}
+            {isTrial ? t.endTrialBtn : t.endDayBtn}
           </button>
         </div>
       </header>
@@ -1066,8 +1089,8 @@ export default function App() {
             </button>
           </div>
 
-          {/* Ampumatilanne ja laukauksen tulos */}
-          {engine?.activeEncounter && !replayMode && !engine.isDayEnded && (
+          {/* Ampumatilanne ja laukauksen tulos (pois päältä ajokokeessa) */}
+          {!isTrial && engine?.activeEncounter && !replayMode && !engine.isDayEnded && (
             <EncounterOverlay
               encounter={engine.activeEncounter}
               autoShootEnabled={Boolean(params.autoShoot)}
@@ -1241,6 +1264,112 @@ export default function App() {
               />
             ) : (
               <>
+                {/* 0. Ajokokeen (AJOK) maastokortti */}
+                {isTrial && trial && engine && (() => {
+                  const remainingSearchSec = Math.max(0, trial.totalSearchBudgetSec - trial.searchUsedSec);
+                  const liveHakuPen = Math.min(10, Math.floor(trial.hakuloisyysScoreSec / 13));
+                  const liveAjoPen = Math.min(10, Math.floor(trial.ajoloisyysScoreSec / 11));
+                  const canMoveHeat2 = trial.phase === 'ODOTTAA_2_ERAA' && dog?.mode === 'KYTKETTYNA';
+                  return (
+                    <section className="rounded-lg border border-[#2F5233]/35 bg-white p-3.5 space-y-2.5">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <h2 className="font-display text-sm font-bold text-[#1A201C]">
+                          {t.trialPanelTitle}
+                        </h2>
+                        <span className="font-mono text-[11px] font-medium text-[#5A655E]">
+                          {getSnowConditionLoc(trial.snowCondition, lang)}
+                        </span>
+                      </div>
+
+                      <div className="rounded-md border border-[#E1E5DF] bg-[#FAFBF9] px-2.5 py-2 text-xs">
+                        <div className="font-semibold text-[#2F5233]">
+                          {getTrialPhaseLoc(trial.phase, lang)}
+                        </div>
+                        <div className="mt-1 flex items-center justify-between text-[11px] text-[#4C5850]">
+                          <span>{t.trialSearchBudget}</span>
+                          <span className="font-mono font-semibold tabular-nums text-[#1A201C]">
+                            {formatMmSs(remainingSearchSec)} / 240:00
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 text-xs">
+                        {trial.heats.map((h, idx) => {
+                          const active =
+                            (idx === 0 && (trial.phase === 'HAKU_1' || trial.phase === 'AJO_1' || trial.phase === 'KYTKEMINEN_1')) ||
+                            (idx === 1 && (trial.phase === 'HAKU_2' || trial.phase === 'AJO_2'));
+                          return (
+                            <div
+                              key={h.heatNumber}
+                              className={`rounded-md border px-2.5 py-2 ${
+                                active ? 'border-[#2F5233]/45 bg-[#EDF3EE]' : 'border-[#E1E5DF] bg-[#FAFBF9]'
+                              }`}
+                            >
+                              <div className="text-[11px] font-medium text-[#5A655E]">
+                                {t.trialHeatLabel(h.heatNumber)}
+                              </div>
+                              <div className="mt-0.5 font-mono text-xs font-semibold tabular-nums text-[#1A201C]">
+                                {formatMmSs(Math.min(120 * 60, h.approvedDriveSec))} / 120:00
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {(trial.phase === 'AJO_1' || trial.phase === 'AJO_2') && trial.currentGapSec > 0 && (
+                        <div
+                          className={`flex items-center justify-between rounded-md border px-2.5 py-1.5 text-xs ${
+                            trial.currentGapSec > 300
+                              ? 'border-[#DC2626]/40 bg-[#FEF2F2] text-[#991B1B]'
+                              : 'border-[#D97706]/40 bg-[#FFFBEB] text-[#78350F]'
+                          }`}
+                        >
+                          <span className="font-medium">{t.trialActiveGap}</span>
+                          <span className="font-mono font-semibold tabular-nums">
+                            {formatMmSs(trial.currentGapSec)} / 05:00
+                          </span>
+                        </div>
+                      )}
+
+                      {(liveHakuPen > 0 || liveAjoPen > 0 || trial.foxDriveSec >= 30 || trial.supiDisturbanceSec >= 15) && (
+                        <div className="space-y-1 rounded-md border border-[#E6D5A9] bg-[#FFFDF7] px-2.5 py-2 text-[11px] font-medium text-[#92400E]">
+                          {(liveHakuPen > 0 || liveAjoPen > 0) && (
+                            <div>{t.trialFaultPenaltyLive(liveHakuPen, liveAjoPen)}</div>
+                          )}
+                          {trial.foxDriveSec >= 30 && (
+                            <div>{t.trialFoxWarning(Math.floor(trial.foxDriveSec / 60))}</div>
+                          )}
+                          {trial.supiDisturbanceSec >= 15 && (
+                            <div>{t.trialSupiWarning(Math.floor(trial.supiDisturbanceSec / 60))}</div>
+                          )}
+                        </div>
+                      )}
+
+                      {canMoveHeat2 && (
+                        <div className="space-y-2 border-t border-[#ECEFE9] pt-2">
+                          <p className="text-[11px] leading-snug text-[#434D46]">
+                            {t.trialMoveToHeat2Hint}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (engine.moveHunterToHeat2Sector()) {
+                                cameraRef.current.centerX = engine.hunter.pos.x;
+                                cameraRef.current.centerY = engine.hunter.pos.y;
+                                setTick((tickVal) => tickVal + 1);
+                                saveSession();
+                              }
+                            }}
+                            className="w-full rounded-lg bg-[#2F5233] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#254229]"
+                          >
+                            {t.trialMoveToHeat2Btn}
+                          </button>
+                        </div>
+                      )}
+                    </section>
+                  );
+                })()}
+
                 {/* 1. GPS-koiratutka */}
                 <section className="rounded-lg border border-[#D4D9D2] bg-white p-3.5">
                   <div className="flex items-baseline justify-between gap-2">
@@ -1452,16 +1581,18 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* Automaattiampumisen asetus */}
-                  <label className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-[#E1E5DF] bg-[#FAFBF9] px-2.5 py-2 text-xs">
-                    <span className="font-medium text-[#1A201C]">{t.autoShootLabel}</span>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(params.autoShoot)}
-                      onChange={(e) => handleUpdateParams({ ...params, autoShoot: e.target.checked })}
-                      className="h-4 w-4 accent-[#2F5233]"
-                    />
-                  </label>
+                  {/* Automaattiampumisen asetus (ei näytetä ajokokeessa) */}
+                  {!isTrial && (
+                    <label className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-[#E1E5DF] bg-[#FAFBF9] px-2.5 py-2 text-xs">
+                      <span className="font-medium text-[#1A201C]">{t.autoShootLabel}</span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(params.autoShoot)}
+                        onChange={(e) => handleUpdateParams({ ...params, autoShoot: e.target.checked })}
+                        className="h-4 w-4 accent-[#2F5233]"
+                      />
+                    </label>
+                  )}
 
                   {/* Viimeisin jälkitutkimus */}
                   {lastInspection && (() => {
@@ -1584,6 +1715,8 @@ export default function App() {
         <StartModal
           seed={seed}
           onSeedChange={setSeed}
+          selectedMode={selectedMode}
+          onModeChange={setSelectedMode}
           selectedMapId={selectedMapId}
           onMapChange={setSelectedMapId}
           selectedWeatherId={selectedWeather.id}

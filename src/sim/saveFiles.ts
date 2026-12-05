@@ -1,4 +1,5 @@
 import { CameraState } from '../render/mapRenderer';
+import { normalizeDogTraits } from './dogAi';
 import { EngineSnapshot } from './engine';
 import { KennelState } from './kennel';
 import { DogBreedId, DogTraits, HuntLogEntry, KennelDog, TimeSpeedOption } from './types';
@@ -132,7 +133,7 @@ function sanitizeTraits(raw: unknown, id: string): DogTraits | null {
   const name = typeof r.name === 'string' && r.name.trim() ? r.name.trim() : null;
   if (!name) return null;
 
-  return {
+  const baseTraits: DogTraits = {
     id,
     breedId: sanitizeBreedId(r.breedId),
     name,
@@ -148,8 +149,12 @@ function sanitizeTraits(raw: unknown, id: string): DogTraits | null {
     ajonopeus: clamp01(r.ajonopeus, 0.6),
     ajovarmuus: clamp01(r.ajovarmuus, 0.5),
     hukkatyoskentely: clamp01(r.hukkatyoskentely, 0.5),
+    tietyoskentely: r.tietyoskentely !== undefined ? clamp01(r.tietyoskentely, 0.65) : undefined,
     haukkuherkkyys: clamp01(r.haukkuherkkyys, 0.55),
     haukunKuuluvuus: clamp01(r.haukunKuuluvuus, 0.75),
+    haukunSointu: r.haukunSointu !== undefined ? clamp01(r.haukunSointu, 0.72) : undefined,
+    haukunKertovuus: r.haukunKertovuus !== undefined ? clamp01(r.haukunKertovuus, 0.68) : undefined,
+    rehellisyys: r.rehellisyys !== undefined ? clamp01(r.rehellisyys, 0.72) : undefined,
     metsastysinto: clamp01(r.metsastysinto, 0.75),
     sitkeys: clamp01(r.sitkeys, 0.55),
     tottelevaisuus: clamp01(r.tottelevaisuus, 0.5),
@@ -157,6 +162,8 @@ function sanitizeTraits(raw: unknown, id: string): DogTraits | null {
     kestavyys: clamp01(r.kestavyys, 0.7),
     petoverisyys: clamp01(r.petoverisyys, 0.45),
   };
+
+  return normalizeDogTraits(baseTraits);
 }
 
 export function sanitizeKennelDog(raw: unknown): KennelDog | null {

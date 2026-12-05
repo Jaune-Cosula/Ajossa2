@@ -13,13 +13,15 @@ import {
 import { KennelState } from '../sim/kennel';
 import { SavedSession } from '../sim/saveFiles';
 import { MAP_PRESETS } from '../sim/terrain';
-import { KennelDog, MapPresetId, WeatherPreset } from '../sim/types';
+import { HuntMode, KennelDog, MapPresetId, WeatherPreset } from '../sim/types';
 import { WEATHER_PRESETS } from '../sim/weather';
 import { KennelBoard } from './KennelModal';
 
 interface StartModalProps {
   seed: number;
   onSeedChange: (seed: number) => void;
+  selectedMode: HuntMode;
+  onModeChange: (mode: HuntMode) => void;
   selectedMapId: MapPresetId;
   onMapChange: (mapId: MapPresetId) => void;
   selectedWeatherId: string;
@@ -38,6 +40,8 @@ interface StartModalProps {
 export const StartModal: React.FC<StartModalProps> = ({
   seed,
   onSeedChange,
+  selectedMode,
+  onModeChange,
   selectedMapId,
   onMapChange,
   selectedWeatherId,
@@ -115,8 +119,38 @@ export const StartModal: React.FC<StartModalProps> = ({
             />
           ) : (
             <div className="grid gap-5 md:grid-cols-2">
-              {/* Vasen sarake: Kartta, sääolosuhteet ja siemenluku */}
+              {/* Vasen sarake: Päivän muoto, kartta, sääolosuhteet ja siemenluku */}
               <div className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-[#3C463F]">
+                    {t.huntModeLabel}
+                  </label>
+                  <div className="mt-1.5 grid grid-cols-2 gap-1 rounded-lg border border-[#D4D9D2] bg-[#EFF2ED] p-1 text-xs font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => onModeChange('METSASTYS')}
+                      className={`rounded-md px-3 py-1.5 transition-colors whitespace-nowrap ${
+                        selectedMode === 'METSASTYS'
+                          ? 'bg-white text-[#1A201C] shadow-xs'
+                          : 'text-[#5A655E] hover:text-[#1A201C]'
+                      }`}
+                    >
+                      {t.modeHuntBtn}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onModeChange('AJOKOE')}
+                      className={`rounded-md px-3 py-1.5 transition-colors whitespace-nowrap ${
+                        selectedMode === 'AJOKOE'
+                          ? 'bg-white text-[#2F5233] shadow-xs'
+                          : 'text-[#5A655E] hover:text-[#1A201C]'
+                      }`}
+                    >
+                      {t.modeTrialBtn}
+                    </button>
+                  </div>
+                </div>
+
                 <div>
                   <label className="flex items-center gap-1.5 text-xs font-semibold text-[#3C463F]">
                     <MapIcon className="h-3.5 w-3.5 text-[#2F5233]" />
@@ -212,18 +246,24 @@ export const StartModal: React.FC<StartModalProps> = ({
                   </div>
                 </div>
 
-                <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-[#E1E5DF] bg-white p-3.5 text-xs transition-colors hover:border-[#BFC7BD]">
-                  <input
-                    type="checkbox"
-                    checked={autoShoot}
-                    onChange={(e) => onAutoShootChange(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 shrink-0 accent-[#2F5233]"
-                  />
-                  <div>
-                    <div className="font-semibold text-[#1A201C]">{t.autoShootLabel}</div>
-                    <p className="mt-0.5 leading-snug text-[#5A655E]">{t.autoShootHint}</p>
+                {selectedMode === 'AJOKOE' ? (
+                  <div className="rounded-lg border border-[#2F5233]/35 bg-[#EDF3EE] p-3.5 text-xs leading-relaxed text-[#234127]">
+                    {t.trialRulesSummary}
                   </div>
-                </label>
+                ) : (
+                  <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-[#E1E5DF] bg-white p-3.5 text-xs transition-colors hover:border-[#BFC7BD]">
+                    <input
+                      type="checkbox"
+                      checked={autoShoot}
+                      onChange={(e) => onAutoShootChange(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[#2F5233]"
+                    />
+                    <div>
+                      <div className="font-semibold text-[#1A201C]">{t.autoShootLabel}</div>
+                      <p className="mt-0.5 leading-snug text-[#5A655E]">{t.autoShootHint}</p>
+                    </div>
+                  </label>
+                )}
               </div>
 
               {/* Oikea sarake: Koiran valinta tarhasta (sanalliset taidot) */}
@@ -350,7 +390,9 @@ export const StartModal: React.FC<StartModalProps> = ({
               onClick={onStart}
               className="w-full rounded-lg bg-[#2F5233] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#254229] sm:w-auto whitespace-nowrap"
             >
-              {t.startHuntBtn(selectedKennelDog.traits.name)}
+              {selectedMode === 'AJOKOE'
+                ? t.startTrialBtn(selectedKennelDog.traits.name)
+                : t.startHuntBtn(selectedKennelDog.traits.name)}
             </button>
           </div>
         </div>
