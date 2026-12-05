@@ -632,10 +632,25 @@ export class SimulationEngine {
     const speed = 1.45 * props.hunterSpeedMult; // normaali kävelyvauhti ~5.2 km/h tiellä, ~2.8 km/h taimikossa
     const step = Math.min(dist, speed * dtSec);
     this.hunter.heading = Math.atan2(dy, dx);
-    this.hunter.pos = this.map.clampToWorld({
+    const rawNext = this.map.clampToWorld({
       x: this.hunter.pos.x + (dx / dist) * step,
       y: this.hunter.pos.y + (dy / dist) * step,
     });
+    if (this.weather.snowDepthCm < 5 && this.map.getTerrainAt(rawNext.x, rawNext.y) === 'VESI') {
+      const slideX = this.map.clampToWorld({ x: rawNext.x, y: this.hunter.pos.y });
+      const slideY = this.map.clampToWorld({ x: this.hunter.pos.x, y: rawNext.y });
+      if (this.map.getTerrainAt(slideX.x, slideX.y) !== 'VESI') {
+        this.hunter.pos = slideX;
+      } else if (this.map.getTerrainAt(slideY.x, slideY.y) !== 'VESI') {
+        this.hunter.pos = slideY;
+      } else {
+        this.hunter.targetPos = null;
+        this.hunter.speedMs = 0;
+        return;
+      }
+    } else {
+      this.hunter.pos = rawNext;
+    }
     this.hunter.speedMs = speed;
     this.hunter.totalDistanceM += step;
 

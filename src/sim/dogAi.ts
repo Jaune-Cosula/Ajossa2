@@ -1220,6 +1220,7 @@ function pickPromisingSearchTarget(
     });
     const distFromHunter = Math.hypot(cand.x - hunterPos.x, cand.y - hunterPos.y);
     if (distFromHunter > maxRadius) continue;
+    if (map.getTerrainAt(cand.x, cand.y) === 'VESI') continue;
 
     const props = map.getPropertiesAt(cand.x, cand.y);
     // Koira hakeutuu tehokkaammin kuusikoihin, taimikoihin ja sekametsiin

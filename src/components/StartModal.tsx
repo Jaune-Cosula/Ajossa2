@@ -157,15 +157,18 @@ export const StartModal: React.FC<StartModalProps> = ({
                     <span>{t.selectMapLabel}</span>
                   </label>
                   <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                    {MAP_PRESETS.map((m) => {
+                    {MAP_PRESETS.map((m, idx) => {
                       const active = m.id === selectedMapId;
                       const loc = getMapPresetLoc(m.id, lang, m.nameFi, m.subtitleFi, m.descriptionFi);
+                      const spanFull = MAP_PRESETS.length % 2 === 1 && idx === MAP_PRESETS.length - 1;
                       return (
                         <button
                           key={m.id}
                           type="button"
                           onClick={() => onMapChange(m.id)}
                           className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                            spanFull ? 'sm:col-span-2' : ''
+                          } ${
                             active
                               ? 'border-[#2F5233] bg-[#EDF3EE] text-[#1A201C]'
                               : 'border-[#E1E5DF] bg-white text-[#3C463F] hover:border-[#BFC7BD]'

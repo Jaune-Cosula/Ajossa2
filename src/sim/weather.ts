@@ -234,6 +234,21 @@ export const TERRAIN_TABLE: Record<TerrainType, TerrainProperties> = {
     beddingValue: 0.18,
     trackVisibility: 0.78,
   },
+  VESI: {
+    id: 'VESI',
+    nameFi: 'Järvi / lampi',
+    hunterSpeedMult: 0.25,
+    dogSpeedMult: 0.42,
+    hareSpeedMult: 0.30,
+    scentInitialMult: 0.08,
+    scentDecayMult: 4.5,
+    visibilityMult: 1.80,
+    soundAttenuation: 0.72,
+    coverValue: 0.0,
+    foodValue: 0.0,
+    beddingValue: 0.0,
+    trackVisibility: 0.25,
+  },
 };
 
 /**

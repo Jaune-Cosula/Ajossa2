@@ -52,6 +52,10 @@ export function createHares(
       ? count >= 2
         ? Math.max(1, Math.round(count * 0.7))
         : 1
+      : map.presetId === 'poyrysjarvi'
+      ? count >= 2 && fieldPositions.length > 0
+        ? 1
+        : 0
       : count >= 3 && fieldPositions.length > 0 && rng.next() < 0.35
       ? 1
       : 0;
@@ -249,10 +253,15 @@ function findHabitatSpots(
       spots.push(cand);
     }
   }
-  while (spots.length < needed) {
+  let fallbackTries = 0;
+  while (spots.length < needed && fallbackTries < 60) {
+    fallbackTries++;
     const a = rng.angle();
     const r = rng.range(50, radius * 0.8);
-    spots.push(map.clampToWorld({ x: center.x + Math.cos(a) * r, y: center.y + Math.sin(a) * r }, 90));
+    const cand = map.clampToWorld({ x: center.x + Math.cos(a) * r, y: center.y + Math.sin(a) * r }, 90);
+    if (map.getTerrainAt(cand.x, cand.y) !== 'VESI' || fallbackTries > 45) {
+      spots.push(cand);
+    }
   }
   return spots;
 }
@@ -703,7 +712,19 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
     const prevPos = { ...hare.pos };
     const nx = hare.pos.x + moveDir.x * desiredSpeed * dtSec;
     const ny = hare.pos.y + moveDir.y * desiredSpeed * dtSec;
-    hare.pos = map.clampToWorld({ x: nx, y: ny }, 45);
+    let nextClamped = map.clampToWorld({ x: nx, y: ny }, 45);
+    if (weather.snowDepthCm < 5 && map.getTerrainAt(nextClamped.x, nextClamped.y) === 'VESI') {
+      const altA = map.clampToWorld({ x: nx, y: prevPos.y }, 45);
+      const altB = map.clampToWorld({ x: prevPos.x, y: ny }, 45);
+      if (map.getTerrainAt(altA.x, altA.y) !== 'VESI') {
+        nextClamped = altA;
+      } else if (map.getTerrainAt(altB.x, altB.y) !== 'VESI') {
+        nextClamped = altB;
+      } else {
+        nextClamped = prevPos;
+      }
+    }
+    hare.pos = nextClamped;
     hare.heading = Math.atan2(hare.pos.y - prevPos.y, hare.pos.x - prevPos.x);
 
     const moved = Math.hypot(hare.pos.x - prevPos.x, hare.pos.y - prevPos.y);
@@ -933,6 +954,7 @@ function pickEvasiveTarget(
       y: hare.pos.y + Math.sin(candidateAngle) * dist,
     }, 65);
     const candTerrain = map.getTerrainAt(cand.x, cand.y);
+    if (snowDepthCm < 5 && candTerrain === 'VESI') continue;
     const props = map.getPropertiesAt(cand.x, cand.y);
     const homeDist = Math.hypot(cand.x - hare.profile.homeCenter.x, cand.y - hare.profile.homeCenter.y);
     const homeBias = isFox

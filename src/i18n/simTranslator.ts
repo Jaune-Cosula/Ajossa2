@@ -30,6 +30,12 @@ export const MAP_EN: Record<MapPresetId, { name: string; subtitle: string; descr
     description:
       'Cultivated fields, straight farm tracks, and main ditches nestled among woodland islands. Rich rural terrain for both European hare and mountain hare hunts.',
   },
+  poyrysjarvi: {
+    name: 'Pöyrysjärvi',
+    subtitle: 'Mires, ridges & bog pond',
+    description:
+      'Palomäki forest ridges, the drained Sammalsuo and Pöyryssuo mires, the Pöyrysjärvi bog pond, and the Vehkomaa and Koivusto field edges.',
+  },
 };
 
 export const WEATHER_EN: Record<string, { name: string; description: string }> = {
@@ -67,6 +73,7 @@ export const TERRAIN_EN: Record<TerrainType, string> = {
   PELTOTIE: 'Farm track',
   POLKU: 'Forest path',
   OJA: 'Ditch',
+  VESI: 'Lake / pond',
 };
 
 export const DOG_MODE_EN: Record<DogStateMode, string> = {
@@ -310,6 +317,7 @@ const SOUND_LABEL_EN: Record<string, string> = {
 };
 
 const CORRIDOR_LABEL_EN: Record<string, string> = {
+  'Lammen / vesistön ranta': 'Pond / shoreline edge',
   'Peltotien reuna / ylityslinja': 'Farm track edge / crossing line',
   'Metsätien ylityslinja': 'Forest road crossing line',
   'Polku-ura lähistöllä': 'Path corridor nearby',

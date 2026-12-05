@@ -18,9 +18,10 @@ export type TerrainType =
   | 'METSATIE'       // Metsäautotie: nopea kulku, erittäin heikko hajujäljen säilyvyys!
   | 'PELTOTIE'       // Peltotie: kapea peltojen välinen ajoura, nopea kulku, heikko hajujälki
   | 'POLKU'          // Metsäpolku / ura: hyvä kulku, kohtalainen hajun säilyvyys
-  | 'OJA';           // Kuivatusoja / puro: katkaisee jälkeä, jänis voi loikata yli
+  | 'OJA'            // Kuivatusoja / puro: katkaisee jälkeä, jänis voi loikata yli
+  | 'VESI';          // Lampi tai järvi: avovesi kierretään, jäällä kulku mahdollista
 
-export type MapPresetId = 'salokangas' | 'peltokyla';
+export type MapPresetId = 'salokangas' | 'peltokyla' | 'poyrysjarvi';
 
 export interface MapPreset {
   id: MapPresetId;
