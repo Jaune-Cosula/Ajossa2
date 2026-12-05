@@ -551,6 +551,7 @@ export function getMarkerLabelLoc(label: string, lang: Language): string {
     'Kaato (haavakko)': 'Harvest (wounded)',
     'Kaato (koira löysi)': 'Harvest (hound found)',
     'Kaato (supikoira)': 'Dispatched (raccoon dog)',
+    'Supikoira hoidettu': 'Raccoon dog handled',
     'Supikoira (koira lopetti)': 'Raccoon dog (hound finished)',
     'Supikoira (koira otti kiinni)': 'Raccoon dog (hound caught)',
     Kaato: 'Clean kill',
@@ -617,6 +618,10 @@ export function translateSimText(textFi: string, lang: Language): string {
     'Annoit supikoiran mennä ampumatta.': 'You let the raccoon dog pass without shooting.',
     'Lopetit seisontahaukussa olleen supikoiran. Koira vapautui jatkamaan hakua.':
       'Dispatched the bayed raccoon dog. The hound resumed searching.',
+    'Lopetit seisontahaukussa olleen supikoiran ilman asetta. Koira vapautui jatkamaan koetta.':
+      'Dispatched the bayed raccoon dog without a firearm. Hound resumed the trial.',
+    'Päästit seisontahaukussa olleen supikoiran karkuun. Koira vapautui jatkamaan hakua.':
+      'Released and chased away the bayed raccoon dog. The hound resumed searching.',
     'Päätit metsästyspäivän.': 'You ended the hunting day.',
     'Päätit ajokokeen ja tuomarit kokosivat koepöytäkirjan.':
       'You ended the trial and the judges compiled the scorecard.',
@@ -639,6 +644,10 @@ export function translateSimText(textFi: string, lang: Language): string {
       'Judge: Hound is driving a red fox in a hare trial! Recall before the 30-minute disqualification limit.',
     'Tuomari: Kettuajo lähestyy 20 minuuttia — kutsu koira heti pois tai koe suljetaan 30 minuutissa!':
       'Judge: Fox drive approaching 20 minutes — recall immediately or the trial ends at 30 minutes!',
+    'Tuomari: Koira jäi supikoiran seisontahaukkuun — hakuaika ja koe pysäytetty (keskeytys), kunnes supikoira on hoidettu.':
+      'Judge: Hound is baying a raccoon dog — trial and search clock paused until the raccoon dog is handled.',
+    'Tuomari: Supikoira hoidettu — koe ja hakuaika jatkuvat.':
+      'Judge: Raccoon dog handled — trial and search clock resumed.',
     'Tuomari: Koira jäi supikoiran seisontahaukkuun. Kutsu koira pois jatkaaksesi jäniskoetta.':
       'Judge: Hound stopped to bay a raccoon dog. Recall it to resume the hare trial.',
     'Tuomari: 1. erän haku alkoi (kokonaishakuaika 240 min).':

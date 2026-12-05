@@ -880,7 +880,7 @@ export default function App() {
   const isTrial = engine?.mode === 'AJOKOE';
   const trial = isTrial ? engine?.trial ?? null : null;
   const bayedSupi =
-    !isTrial && !replayMode && !engine?.isDayEnded && !engine?.activeEncounter
+    !replayMode && !engine?.isDayEnded && !engine?.activeEncounter
       ? engine?.getBayedRaccoonDogForHunter() ?? null
       : null;
 
@@ -1127,22 +1127,45 @@ export default function App() {
                   Math.round(Math.hypot(bayedSupi.pos.x - hunter.pos.x, bayedSupi.pos.y - hunter.pos.y))
                 )}
               </p>
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundRef.current?.init();
-                    const rec = engine.dispatchRaccoonDog(bayedSupi.profile.id);
-                    if (rec) {
-                      setLastShotBanner(rec);
-                    }
-                    setTick((tick) => tick + 1);
-                    saveSession();
-                  }}
-                  className="rounded-lg bg-[#B45309] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#92400E] whitespace-nowrap"
-                >
-                  {t.dispatchRaccoonDogBtn}
-                </button>
+              <div className="mt-3 space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundRef.current?.init();
+                      const rec = engine.dispatchRaccoonDog(bayedSupi.profile.id);
+                      if (rec) {
+                        setLastShotBanner(rec);
+                      }
+                      setTick((tick) => tick + 1);
+                      saveSession();
+                    }}
+                    className="rounded-lg bg-[#B45309] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#92400E]"
+                  >
+                    {isTrial ? t.dispatchRaccoonDogNoGunBtn : t.dispatchRaccoonDogBtn}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const msgFi = engine.releaseBayedRaccoonDog(bayedSupi.profile.id);
+                      if (msgFi) {
+                        setLastShotBanner({
+                          id: `release-supi-${Math.round(engine.timeSec * 10)}`,
+                          timeSec: engine.timeSec,
+                          pos: { ...bayedSupi.pos },
+                          distanceM: Math.round(Math.hypot(bayedSupi.pos.x - hunter.pos.x, bayedSupi.pos.y - hunter.pos.y)),
+                          outcome: 'OHI',
+                          messageFi: msgFi,
+                        });
+                      }
+                      setTick((tick) => tick + 1);
+                      saveSession();
+                    }}
+                    className="rounded-lg border border-[#D97706]/50 bg-white px-3 py-2 text-xs font-semibold text-[#78350F] transition-colors hover:bg-[#FEF3C7]"
+                  >
+                    {t.releaseRaccoonDogBtn}
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={() => {
@@ -1150,7 +1173,7 @@ export default function App() {
                     setTick((tick) => tick + 1);
                     saveSession();
                   }}
-                  className="rounded-lg border border-[#D97706]/40 bg-white px-3 py-2 text-xs font-semibold text-[#78350F] transition-colors hover:bg-[#FEF3C7] whitespace-nowrap"
+                  className="w-full rounded-lg border border-[#D97706]/35 bg-white/80 px-3 py-1.5 text-xs font-medium text-[#78350F] transition-colors hover:bg-[#FEF3C7] whitespace-nowrap"
                 >
                   {t.recallDogBtn}
                 </button>
@@ -1331,16 +1354,22 @@ export default function App() {
                         </div>
                       )}
 
-                      {(liveHakuPen > 0 || liveAjoPen > 0 || trial.foxDriveSec >= 30 || trial.supiDisturbanceSec >= 15) && (
+                      {trial.supiPauseActive && (
+                        <div className="rounded-md border border-[#D97706]/45 bg-[#FFFBEB] px-2.5 py-2 text-xs text-[#78350F]">
+                          <div className="font-semibold">{t.trialSupiPausedTitle}</div>
+                          <p className="mt-0.5 text-[11px] leading-snug opacity-90">
+                            {t.trialSupiPausedDesc}
+                          </p>
+                        </div>
+                      )}
+
+                      {(liveHakuPen > 0 || liveAjoPen > 0 || trial.foxDriveSec >= 30) && (
                         <div className="space-y-1 rounded-md border border-[#E6D5A9] bg-[#FFFDF7] px-2.5 py-2 text-[11px] font-medium text-[#92400E]">
                           {(liveHakuPen > 0 || liveAjoPen > 0) && (
                             <div>{t.trialFaultPenaltyLive(liveHakuPen, liveAjoPen)}</div>
                           )}
                           {trial.foxDriveSec >= 30 && (
                             <div>{t.trialFoxWarning(Math.floor(trial.foxDriveSec / 60))}</div>
-                          )}
-                          {trial.supiDisturbanceSec >= 15 && (
-                            <div>{t.trialSupiWarning(Math.floor(trial.supiDisturbanceSec / 60))}</div>
                           )}
                         </div>
                       )}

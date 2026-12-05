@@ -493,7 +493,7 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
       }
 
       // Supikoira: ei jaksa paeta pitkään; kun koira tai uhka pääsee kohtuu lähelle tai kunto loppuu, jää paikalleen seisontaan
-      if (isRaccoonDog) {
+      if (isRaccoonDog && timeSec - hare.lastEncounterSec >= 180) {
         const elapsedFlight = timeSec - hare.lastFlushTimeSec;
         const closeStopDist =
           hare.energy < 0.42

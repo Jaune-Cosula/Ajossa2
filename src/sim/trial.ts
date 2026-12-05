@@ -49,6 +49,7 @@ export function createInitialTrialState(weather: WeatherPreset, initialBarksTota
     ajoloisyysScoreSec: 0,
     foxDriveSec: 0,
     supiDisturbanceSec: 0,
+    supiPauseActive: false,
     disqualified: false,
     heat1HareId: null,
     heat1SitePos: null,
@@ -113,25 +114,34 @@ export function stepTrial(trial: TrialLiveState, ctx: TrialStepContext): void {
     }
   }
 
+  // 1b. Supikoiran seisontahaukku pysäyttää kokeen ja hakuajan (keskeytys), kunnes supi on hoidettu
   if (dog.mode === 'SEISONTAHAUKKU') {
-    const prevSupi = trial.supiDisturbanceSec;
-    trial.supiDisturbanceSec += dtSec;
-    if (prevSupi === 0) {
+    if (!trial.supiPauseActive) {
+      trial.supiPauseActive = true;
+      if (trial.phase === 'ODOTTAA_1_ERAA') {
+        trial.phase = 'HAKU_1';
+        trial.activeHeatIndex = 0;
+      } else if (trial.phase === 'ODOTTAA_2_ERAA') {
+        trial.phase = 'HAKU_2';
+        trial.activeHeatIndex = 1;
+      }
       onLog(
         'HAVAINTO',
-        'Tuomari: Koira jäi supikoiran seisontahaukkuun. Kutsu koira pois jatkaaksesi jäniskoetta.',
+        'Tuomari: Koira jäi supikoiran seisontahaukkuun — hakuaika ja koe pysäytetty (keskeytys), kunnes supikoira on hoidettu.',
         false
       );
     }
-    if (prevSupi < 900 && trial.supiDisturbanceSec >= 900) {
-      disqualifyTrial(
-        trial,
-        'Koira jäi supikoiran seisontahaukkuun yli 15 minuutiksi eikä irronnut kokeeseen.',
-        onLog,
-        onTrialFinished
-      );
-      return;
-    }
+    trial.supiDisturbanceSec += dtSec;
+    return;
+  }
+
+  if (trial.supiPauseActive) {
+    trial.supiPauseActive = false;
+    onLog(
+      'HAVAINTO',
+      'Tuomari: Supikoira hoidettu — koe ja hakuaika jatkuvat.',
+      false
+    );
   }
 
   // 2. Koetilanteen vaihekone

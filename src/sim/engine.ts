@@ -521,8 +521,10 @@ export class SimulationEngine {
         }
       },
       onRaccoonDogGrabbed: (animal, byArrival) => {
-        this.stats.harvestedCount++;
-        this.stats.cleanKillsCount++;
+        if (this.mode !== 'AJOKOE') {
+          this.stats.harvestedCount++;
+          this.stats.cleanKillsCount++;
+        }
         this.markers.push({
           id: `supi-grab-${Math.round(this.timeSec)}-${animal.profile.id}`,
           label: byArrival ? 'Supikoira (koira lopetti)' : 'Supikoira (koira otti kiinni)',
@@ -1099,7 +1101,7 @@ export class SimulationEngine {
   }
 
   dispatchRaccoonDog(animalId?: string): ShotRecord | null {
-    if (this.mode === 'AJOKOE' || this.isDayEnded) return null;
+    if (this.isDayEnded) return null;
     const target = animalId
       ? this.hares.find((h) => h.profile.id === animalId && !h.isHarvested && h.profile.species === 'SUPIKOIRA')
       : this.getBayedRaccoonDogForHunter();
@@ -1114,12 +1116,15 @@ export class SimulationEngine {
     target.bayedByDog = false;
     target.speedMs = 0;
 
-    this.stats.shotsFired++;
-    this.stats.cleanKillsCount++;
-    this.stats.harvestedCount++;
-    this.audioCallbacks.onShot?.('KAATO');
+    const isTrial = this.mode === 'AJOKOE';
+    if (!isTrial) {
+      this.stats.shotsFired++;
+      this.stats.cleanKillsCount++;
+      this.stats.harvestedCount++;
+      this.audioCallbacks.onShot?.('KAATO');
+    }
 
-    if (this.dog.bayedAnimalId === target.profile.id) {
+    if (this.dog.bayedAnimalId === target.profile.id || this.dog.activeHareId === target.profile.id) {
       this.dog.bayedAnimalId = null;
       this.dog.activeHareId = null;
       if (this.dog.mode === 'SEISONTAHAUKKU') {
@@ -1128,19 +1133,23 @@ export class SimulationEngine {
       }
     }
 
-    const messageFi = 'Lopetit seisontahaukussa olleen supikoiran. Koira vapautui jatkamaan hakua.';
+    const messageFi = isTrial
+      ? 'Lopetit seisontahaukussa olleen supikoiran ilman asetta. Koira vapautui jatkamaan koetta.'
+      : 'Lopetit seisontahaukussa olleen supikoiran. Koira vapautui jatkamaan hakua.';
     const record: ShotRecord = {
-      id: `dispatch-${Math.round(this.timeSec * 10)}-${this.stats.shotsFired}`,
+      id: `dispatch-${Math.round(this.timeSec * 10)}-${target.profile.id}`,
       timeSec: this.timeSec,
       pos: { ...target.pos },
       distanceM: Math.round(dist),
       outcome: 'KAATO',
       messageFi,
     };
-    this.shotRecords.push(record);
+    if (!isTrial) {
+      this.shotRecords.push(record);
+    }
     this.markers.push({
       id: record.id,
-      label: 'Kaato (supikoira)',
+      label: isTrial ? 'Supikoira hoidettu' : 'Kaato (supikoira)',
       kind: 'MERKINTA',
       pos: { ...target.pos },
       createdAtSec: this.timeSec,
@@ -1148,6 +1157,51 @@ export class SimulationEngine {
     });
     this.addLog('HAVAINTO', messageFi, false);
     return record;
+  }
+
+  releaseBayedRaccoonDog(animalId?: string): string | null {
+    if (this.isDayEnded) return null;
+    const target = animalId
+      ? this.hares.find(
+          (h) => h.profile.id === animalId && !h.isHarvested && h.profile.species === 'SUPIKOIRA' && h.behavior === 'SEISONNASSA'
+        )
+      : this.getBayedRaccoonDogForHunter();
+    if (!target) return null;
+
+    const dist = Math.hypot(target.pos.x - this.hunter.pos.x, target.pos.y - this.hunter.pos.y);
+    if (dist > 28) return null;
+
+    target.bayedByDog = false;
+    target.behavior = 'PAKO_AJO';
+    target.lastEncounterSec = this.timeSec;
+    target.lastFlushTimeSec = this.timeSec;
+    target.lastThreatPos = { ...this.hunter.pos };
+    target.lastThreatTimeSec = this.timeSec;
+    target.energy = Math.max(0.75, target.energy);
+    target.stress = 1;
+
+    const awayAngle = Math.atan2(target.pos.y - this.hunter.pos.y, target.pos.x - this.hunter.pos.x);
+    target.heading = awayAngle;
+    target.targetPos = this.map.clampToWorld(
+      {
+        x: target.pos.x + Math.cos(awayAngle) * 180,
+        y: target.pos.y + Math.sin(awayAngle) * 180,
+      },
+      60
+    );
+
+    if (this.dog.bayedAnimalId === target.profile.id || this.dog.activeHareId === target.profile.id) {
+      this.dog.bayedAnimalId = null;
+      this.dog.activeHareId = null;
+      if (this.dog.mode === 'SEISONTAHAUKKU') {
+        this.dog.mode = 'HAUN_JATKAMINEN';
+        this.dog.currentTarget = null;
+      }
+    }
+
+    const messageFi = 'Päästit seisontahaukussa olleen supikoiran karkuun. Koira vapautui jatkamaan hakua.';
+    this.addLog('HAVAINTO', messageFi, false);
+    return messageFi;
   }
 
   // --- Pelaajan komennot ---

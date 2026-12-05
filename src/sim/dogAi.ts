@@ -350,6 +350,7 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
     // Petoverisyys määrää syttyykö koira supikoiralle tai ketulle
     if (sp === 'SUPIKOIRA') {
       if (peto < 0.16) continue;
+      if (animal && timeSec - animal.lastEncounterSec < 180) continue;
       if (dog.mode === 'AJO' && dog.activeHareId && dog.activeHareId !== ev.node.hareId && (peto < 0.62 || ev.ageSec > 120)) {
         continue;
       }
@@ -441,7 +442,7 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
   for (const h of hares) {
     if (h.isHarvested || h.isCollapsed || h.behavior === 'LUOLASSA') continue;
     const hSp = h.profile.species ?? 'METSAJANIS';
-    if (hSp === 'SUPIKOIRA' && peto < 0.16) continue;
+    if (hSp === 'SUPIKOIRA' && (peto < 0.16 || timeSec - h.lastEncounterSec < 180)) continue;
     if (hSp === 'KETTU' && peto < 0.30) continue;
     const dx = h.pos.x - dog.pos.x;
     const dy = h.pos.y - dog.pos.y;
@@ -482,7 +483,7 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
     peto >= 0.16
   ) {
     for (const h of hares) {
-      if (h.isHarvested || h.profile.species !== 'SUPIKOIRA') continue;
+      if (h.isHarvested || h.profile.species !== 'SUPIKOIRA' || timeSec - h.lastEncounterSec < 180) continue;
       const distSupi = Math.hypot(h.pos.x - dog.pos.x, h.pos.y - dog.pos.y);
       const bayTriggerDist = h.behavior === 'SEISONNASSA' ? 24 : 18;
       if (distSupi <= bayTriggerDist && (h.behavior === 'PAKO_AJO' || h.behavior === 'MAKUULLA' || h.behavior === 'VAROVAINEN' || h.behavior === 'SEISONNASSA')) {

@@ -385,6 +385,7 @@ export interface TrialLiveState {
   ajoloisyysScoreSec: number;
   foxDriveSec: number;
   supiDisturbanceSec: number;
+  supiPauseActive?: boolean;
   disqualified: boolean;
   disqualificationReasonFi?: string;
   heat1HareId: string | null;

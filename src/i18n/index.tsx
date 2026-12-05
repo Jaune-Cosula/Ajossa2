@@ -165,6 +165,8 @@ interface TranslationDict {
   bayedBannerTitle: string;
   bayedBannerDesc: (dogName: string, distM: number) => string;
   dispatchRaccoonDogBtn: string;
+  dispatchRaccoonDogNoGunBtn: string;
+  releaseRaccoonDogBtn: string;
   coverOpen: string;
   coverHalf: string;
   coverDense: string;
@@ -220,7 +222,8 @@ interface TranslationDict {
   trialMoveToHeat2Btn: string;
   trialMoveToHeat2Hint: string;
   trialFoxWarning: (min: number) => string;
-  trialSupiWarning: (min: number) => string;
+  trialSupiPausedTitle: string;
+  trialSupiPausedDesc: string;
   trialFaultPenaltyLive: (hakuPen: number, ajoPen: number) => string;
   trialScorecardTitle: string;
   trialPrizeLabel: string;
@@ -422,8 +425,10 @@ const FI_DICT: TranslationDict = {
   bayedAlertBadge: 'Seisontahaukku',
   bayedBannerTitle: 'Supikoira seisontahaukussa!',
   bayedBannerDesc: (dogName, distM) =>
-    `${dogName} pitää supikoiraa paikoillaan (${distM} m päässä). Voit lopettaa supin tai kutsua koiran pois.`,
+    `${dogName} pitää supikoiraa paikoillaan (${distM} m päässä). Voit lopettaa supin, päästää sen pois tai kutsua koiran luokse.`,
   dispatchRaccoonDogBtn: 'Lopeta supikoira',
+  dispatchRaccoonDogNoGunBtn: 'Lopeta supikoira (ilman asetta)',
+  releaseRaccoonDogBtn: 'Päästä supi pois',
   coverOpen: 'Avoin',
   coverHalf: 'Puolipeitteinen',
   coverDense: 'Tiheä suoja',
@@ -486,7 +491,9 @@ const FI_DICT: TranslationDict = {
   trialMoveToHeat2Btn: 'Siirry 2. erän maastoon',
   trialMoveToHeat2Hint: 'Koira on kytketty 1. erän jälkeen. Siirry uuteen maastonkohtaan ja laske koira irti 2. erään.',
   trialFoxWarning: (min) => `Kettuajoa ${min}/30 min`,
-  trialSupiWarning: (min) => `Supiseisonta ${min}/15 min`,
+  trialSupiPausedTitle: 'Koe ja hakuaika pysäytetty · Seisontahaukku',
+  trialSupiPausedDesc:
+    'Mene koiran luo (< 28 m) lopettamaan tai päästämään supikoira pois, tai kutsu koira luokse.',
   trialFaultPenaltyLive: (hakuPen, ajoPen) => `Löysyysarvio: haku -${hakuPen} p · ajo -${ajoPen} p`,
   trialScorecardTitle: 'AJOK-koepöytäkirja',
   trialPrizeLabel: 'Palkinto',
@@ -688,8 +695,10 @@ const EN_DICT: TranslationDict = {
   bayedAlertBadge: 'Baying alert',
   bayedBannerTitle: 'Raccoon dog held at bay!',
   bayedBannerDesc: (dogName, distM) =>
-    `${dogName} is holding a raccoon dog at bay (${distM} m away). Dispatch it or recall the hound.`,
+    `${dogName} is holding a raccoon dog at bay (${distM} m away). Dispatch it, chase it away, or recall the hound.`,
   dispatchRaccoonDogBtn: 'Dispatch raccoon dog',
+  dispatchRaccoonDogNoGunBtn: 'Dispatch raccoon dog (no firearm)',
+  releaseRaccoonDogBtn: 'Chase away / let go',
   coverOpen: 'Open',
   coverHalf: 'Partial cover',
   coverDense: 'Dense cover',
@@ -752,7 +761,9 @@ const EN_DICT: TranslationDict = {
   trialMoveToHeat2Btn: 'Move to Heat 2 Sector',
   trialMoveToHeat2Hint: 'Hound leashed after Heat 1. Relocate to a fresh sector and release for Heat 2.',
   trialFoxWarning: (min) => `Fox drive ${min}/30 min`,
-  trialSupiWarning: (min) => `Raccoon bay ${min}/15 min`,
+  trialSupiPausedTitle: 'Trial & search clock paused · Baying',
+  trialSupiPausedDesc:
+    'Walk within 28 m to dispatch or chase off the raccoon dog, or recall your hound.',
   trialFaultPenaltyLive: (hakuPen, ajoPen) => `Fault estimate: search -${hakuPen} · drive -${ajoPen}`,
   trialScorecardTitle: 'AJOK Trial Scorecard',
   trialPrizeLabel: 'Prize',
