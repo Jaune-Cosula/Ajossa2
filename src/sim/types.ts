@@ -193,6 +193,7 @@ export interface DogTraits {
   tottelevaisuus: number;     // 0..1 (vastaako kutsuun ajon tai haun aikana)
   yhteydenpito: number;       // 0..1 (käykö tarkistamassa ohjaajan haun aikana)
   kestavyys: number;          // 0..1 (fyysinen kunto ja väsymyksen vastustuskyky)
+  pakkasenKestavyys?: number; // 0..1 (kylmän- ja pakkasensieto työskennellessä)
   petoverisyys?: number;      // 0..1 (halu työskennellä supikoiralle ja vaihtaa ketun jäljelle)
 }
 

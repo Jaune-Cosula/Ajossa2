@@ -180,12 +180,18 @@ const DOG_DESC_EN: Record<string, string> = {
   tahti: 'Extremely close-trailing, tight-voiced veteran bitch. Works night trails calmly nose-to-ground, paces itself as the hare pulls ahead, and holds the line reliably.',
   vilkas: 'Air-scenting, fast-paced young male. Casts briskly around night trails to flush the hare, gives voice readily, and drives at a brisk pace.',
   kajo: 'Close-trailing hound with an exceptional nose for cold tracks. Follows faint overnight trails methodically before jumping the hare.',
+  tundra: 'Fast-paced, air-scenting, predator-keen, and highly frost-hardy Russian Hound. Drives briskly and obeys recall well, though after a long drive it quits tough checks slightly sooner than a Finnish Hound.',
+  burja: 'Seasoned, handler-responsive, and intensely predator-blooded cold-weather Russian Hound. Drives quickly, shrugs off bitter frost, and recalls reliably — though fox or raccoon dog scent easily overrides hare for it.',
 };
 
 const TRAINEE_DESC_FI =
   'Nuori ja lupaava ajokoiran alku. Taidot ovat vielä hiomattomat, mutta kokemus ja onnistumiset metsässä kehittävät siitä varman ajurin.';
 const TRAINEE_DESC_EN =
   'Young and promising hound prospect. Skills are still raw, but field experience and successful drives will develop it into a reliable hunter.';
+const RUSSIAN_TRAINEE_DESC_FI =
+  'Nuori ja oppivainen venäjänajokoiran alku. Vauhdikas, ilmavainuinen ja pakkasenkestävä — kehittyy nopeasti ohjaajan käteen sopivaksi ajuriksi.';
+const RUSSIAN_TRAINEE_DESC_EN =
+  'Young and quick-learning Russian Hound prospect. Brisk, air-scenting, and frost-hardy — trains rapidly into an obedient hunting partner.';
 
 const EXP_LEVEL_EN: Record<string, string> = {
   'Kokenut konkari': 'Experienced veteran',
@@ -208,6 +214,7 @@ const SKILL_LABEL_EN: Record<string, string> = {
   honesty: 'Voice honesty',
   grit: 'Grit & drive passion',
   obedience: 'Obedience',
+  cold: 'Cold tolerance',
   predator: 'Predator drive',
 };
 
@@ -273,6 +280,11 @@ const SKILL_RATING_EN: Record<string, string> = {
   'Kuulee kutsun hausta, ajossa itsepäinen': 'Recalls from search, stubborn in drive',
   'Vahvatahtoinen ja itsepäinen': 'Strong-willed and independent',
 
+  'Erinomainen, kestää kovat pakkaset': 'Excellent, thrives in bitter frost',
+  'Hyvä talvikestävyys': 'Good winter hardiness',
+  'Normaali, kova pakkanen rasittaa': 'Standard, bitter frost tires faster',
+
+  'Äärimmäisen korkea, pedon haju vie voiton jäniksestä': 'Extreme, predator scent easily overrides hare',
   'Korkea, syttyy ketulle ja supille': 'High, eagerly takes fox and raccoon dog',
   'Kohtalainen, pysäyttää supin': 'Moderate, holds raccoon dogs at bay',
   'Vähäinen, keskittyy lähinnä jänikseen': 'Low, mostly sticks to hares',
@@ -422,6 +434,7 @@ export function getHareBehaviorLoc(behavior: HareBehaviorState, lang: Language):
 export function getDogBreedLoc(breed: string, lang: Language): string {
   if (lang === 'fi') return breed;
   if (breed === 'Suomenajokoira') return 'Finnish Hound';
+  if (breed === 'Venäjänajokoira') return 'Russian Hound';
   return breed;
 }
 
@@ -430,6 +443,7 @@ export function getDogDescriptionLoc(traits: DogTraits, lang: Language): string 
   if (lang === 'fi' || !fi) return fi;
   if (traits.id && DOG_DESC_EN[traits.id]) return DOG_DESC_EN[traits.id];
   if (fi === TRAINEE_DESC_FI) return TRAINEE_DESC_EN;
+  if (fi === RUSSIAN_TRAINEE_DESC_FI) return RUSSIAN_TRAINEE_DESC_EN;
   return fi;
 }
 
@@ -996,6 +1010,9 @@ export function translateSimText(textFi: string, lang: Language): string {
 
   m = /^(.+) vaihtoi kesken ajon ketun jäljelle!$/.exec(textFi);
   if (m) return `${m[1]} switched mid-drive onto a red fox trail!`;
+
+  m = /^(.+) vaihtoi kesken ajon supikoiran jäljelle!$/.exec(textFi);
+  if (m) return `${m[1]} switched mid-drive onto a raccoon dog trail!`;
 
   m = /^(.+) ajoi ketun luolaan \/ piiloon ja siirtyi uuteen hakuun\.$/.exec(textFi);
   if (m) return `${m[1]} drove the fox to ground in a den and resumed searching.`;

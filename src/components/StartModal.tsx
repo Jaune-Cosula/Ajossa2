@@ -565,7 +565,7 @@ export const StartModal: React.FC<StartModalProps> = ({
                               </span>
                             </div>
                             <div className="mt-0.5 text-[11px] text-[#5A655E]">
-                              {getExperienceLevelLoc(kDog.traits.experience, lang)}
+                              {getDogBreedLoc(kDog.traits.breed, lang)} · {getExperienceLevelLoc(kDog.traits.experience, lang)}
                             </div>
                             <div className="mt-0.5 font-mono text-[10px] text-[#66726A] tabular-nums">
                               {t.huntsAndDriveShort(kDog.huntsCount, barkMin)}

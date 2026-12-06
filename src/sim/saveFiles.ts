@@ -185,7 +185,14 @@ function sanitizeTraits(raw: unknown, id: string): DogTraits | null {
     tottelevaisuus: clamp01(r.tottelevaisuus, 0.5),
     yhteydenpito: clamp01(r.yhteydenpito, 0.5),
     kestavyys: clamp01(r.kestavyys, 0.7),
-    petoverisyys: clamp01(r.petoverisyys, 0.45),
+    pakkasenKestavyys:
+      r.pakkasenKestavyys !== undefined
+        ? clamp01(r.pakkasenKestavyys, sanitizeBreedId(r.breedId) === 'venajanajokoira' ? 0.88 : 0.56)
+        : undefined,
+    petoverisyys: clamp01(
+      r.petoverisyys,
+      sanitizeBreedId(r.breedId) === 'venajanajokoira' ? 0.78 : 0.45
+    ),
   };
 
   return normalizeDogTraits(baseTraits);

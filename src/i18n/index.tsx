@@ -38,7 +38,12 @@ interface TranslationDict {
   kennelRowStats: (hunts: number, barkMin: number, harvests: number) => string;
   removeDogTitle: string;
   acquireDogTitle: string;
+  traineeNamePlaceholder: string;
+  renameDogTitle: string;
+  saveNameTitle: string;
+  cancelRenameTitle: string;
   addYoungTrainee: string;
+  addYoungRussianTrainee: string;
   otherPresetDogs: string;
   selectForHunt: string;
   huntDiaryCount: (count: number) => string;
@@ -332,7 +337,12 @@ const FI_DICT: TranslationDict = {
   kennelRowStats: (hunts, barkMin, harvests) => `${hunts} jahtia · ${barkMin} min ajoa · ${harvests} kaatoa`,
   removeDogTitle: 'Poista koira tarhasta',
   acquireDogTitle: 'Hanki koira tarhaan',
+  traineeNamePlaceholder: 'Koiran nimi (tyhjä arpoo)',
+  renameDogTitle: 'Nimeä koira uudelleen',
+  saveNameTitle: 'Tallenna nimi',
+  cancelRenameTitle: 'Peruuta',
   addYoungTrainee: 'Nuori koulutettava suomenajokoira',
+  addYoungRussianTrainee: 'Nuori koulutettava venäjänajokoira',
   otherPresetDogs: 'Muut valmiit koirat:',
   selectForHunt: 'Valitse jahtiin',
   huntDiaryCount: (count) => `Jahtipäiväkirja (${count})`,
@@ -634,7 +644,12 @@ const EN_DICT: TranslationDict = {
   kennelRowStats: (hunts, barkMin, harvests) => `${hunts} hunts · ${barkMin} min drive · ${harvests} bagged`,
   removeDogTitle: 'Remove hound from kennel',
   acquireDogTitle: 'Add hound to kennel',
+  traineeNamePlaceholder: 'Hound name (blank = random)',
+  renameDogTitle: 'Rename hound',
+  saveNameTitle: 'Save name',
+  cancelRenameTitle: 'Cancel',
   addYoungTrainee: 'Young trainee Finnish Hound',
+  addYoungRussianTrainee: 'Young trainee Russian Hound',
   otherPresetDogs: 'Other preset hounds:',
   selectForHunt: 'Select for hunt',
   huntDiaryCount: (count) => `Hunt Diary (${count})`,

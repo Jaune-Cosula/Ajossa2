@@ -94,45 +94,68 @@ export function saveKennel(state: KennelState): void {
   }
 }
 
-export function createYoungTraineeDog(existingNames: readonly string[]): KennelDog {
-  const available = YOUNG_HOUND_NAMES.filter((n) => !existingNames.includes(n));
+const YOUNG_RUSSIAN_HOUND_NAMES = [
+  'Volga',
+  'Taiga',
+  'Misha',
+  'Kira',
+  'Buran',
+  'Zima',
+  'Lada',
+  'Raju',
+];
+
+export function createYoungTraineeDog(
+  existingNames: readonly string[],
+  breedId: 'suomenajokoira' | 'venajanajokoira' = 'suomenajokoira',
+  customName?: string
+): KennelDog {
+  const isRussian = breedId === 'venajanajokoira';
+  const namePool = isRussian ? YOUNG_RUSSIAN_HOUND_NAMES : YOUNG_HOUND_NAMES;
+  const available = namePool.filter((n) => !existingNames.includes(n));
+  const trimmedCustom = customName?.trim();
   const name =
-    available.length > 0
+    trimmedCustom ||
+    (available.length > 0
       ? available[Math.floor(Math.random() * available.length)]
-      : `Nuori ajuri ${existingNames.length + 1}`;
+      : isRussian
+      ? `Nuori venäjänajokoira ${existingNames.length + 1}`
+      : `Nuori ajuri ${existingNames.length + 1}`);
   const r = (min: number, max: number) => Number((min + Math.random() * (max - min)).toFixed(2));
-  const airScent = r(0.32, 0.78);
+  const airScent = isRussian ? r(0.56, 0.80) : r(0.32, 0.78);
   const strictness = r(0.35, 0.82);
 
   const traits: DogTraits = {
     id: `pup-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-    breedId: 'suomenajokoira',
+    breedId,
     name,
-    breed: 'Suomenajokoira',
+    breed: isRussian ? 'Venäjänajokoira' : 'Suomenajokoira',
     ageYears: Number((1.2 + Math.random() * 1.1).toFixed(1)),
-    descriptionFi:
-      'Nuori ja lupaava ajokoiran alku. Taidot ovat vielä hiomattomat, mutta kokemus ja onnistumiset metsässä kehittävät siitä varman ajurin.',
+    descriptionFi: isRussian
+      ? 'Nuori ja oppivainen venäjänajokoiran alku. Vauhdikas, ilmavainuinen ja pakkasenkestävä — kehittyy nopeasti ohjaajan käteen sopivaksi ajuriksi.'
+      : 'Nuori ja lupaava ajokoiran alku. Taidot ovat vielä hiomattomat, mutta kokemus ja onnistumiset metsässä kehittävät siitä varman ajurin.',
     experience: r(0.20, 0.34),
     haunLaajuus: r(0.38, 0.56),
     haunTehokkuus: r(0.35, 0.54),
     jaljenvainu: r(0.44, 0.62),
     ilmavainu: airScent,
     yojaljenSelvitys: r(0.34, 0.52),
-    ajonopeus: r(0.54, 0.78),
+    ajonopeus: isRussian ? r(0.70, 0.86) : r(0.54, 0.78),
     ajovarmuus: r(0.34, 0.52),
     hukkatyoskentely: r(0.32, 0.50),
     tietyoskentely: r(0.30, 0.56),
     haukkuherkkyys: strictness,
-    haukunKuuluvuus: r(0.68, 0.84),
+    haukunKuuluvuus: isRussian ? r(0.72, 0.86) : r(0.68, 0.84),
     haukunSointu: r(0.55, 0.85),
     haukunKertovuus: r(0.40, 0.62),
     rehellisyys: r(0.45, 0.82),
-    metsastysinto: r(0.68, 0.88),
-    sitkeys: r(0.42, 0.62),
-    tottelevaisuus: r(0.34, 0.54),
-    yhteydenpito: r(0.38, 0.58),
+    metsastysinto: r(0.68, 0.86),
+    sitkeys: isRussian ? r(0.34, 0.52) : r(0.42, 0.62),
+    tottelevaisuus: isRussian ? r(0.54, 0.74) : r(0.34, 0.54),
+    yhteydenpito: isRussian ? r(0.48, 0.68) : r(0.38, 0.58),
     kestavyys: r(0.62, 0.78),
-    petoverisyys: r(0.18, 0.85),
+    pakkasenKestavyys: isRussian ? r(0.84, 0.95) : r(0.48, 0.64),
+    petoverisyys: isRussian ? r(0.55, 0.96) : r(0.18, 0.85),
   };
 
   return createKennelDogFromTraits(traits, traits.id);
@@ -232,9 +255,11 @@ export function describeDogSkills(traits: DogTraits): VerbalSkillItem[] {
       : 'Vahvatahtoinen ja itsepäinen';
 
   const nt = normalizeDogTraits(traits);
-  const peto = nt.petoverisyys ?? 0.45;
+  const peto = nt.petoverisyys ?? (nt.breedId === 'venajanajokoira' ? 0.78 : 0.45);
   const predatorRating =
-    peto >= 0.68
+    peto >= 0.85
+      ? 'Äärimmäisen korkea, pedon haju vie voiton jäniksestä'
+      : peto >= 0.68
       ? 'Korkea, syttyy ketulle ja supille'
       : peto >= 0.40
       ? 'Kohtalainen, pysäyttää supin'
@@ -276,6 +301,14 @@ export function describeDogSkills(traits: DogTraits): VerbalSkillItem[] {
       ? 'Luotettava, harvoin ylilyöntejä'
       : 'Alttiimpi haku- tai ajolöysyydelle';
 
+  const coldVal = nt.pakkasenKestavyys ?? (nt.breedId === 'venajanajokoira' ? 0.88 : 0.56);
+  const coldRating =
+    coldVal >= 0.82
+      ? 'Erinomainen, kestää kovat pakkaset'
+      : coldVal >= 0.62
+      ? 'Hyvä talvikestävyys'
+      : 'Normaali, kova pakkanen rasittaa';
+
   return [
     { key: 'search', labelFi: 'Haku', ratingFi: searchRating },
     { key: 'nose', labelFi: 'Yöjälki ja vainu', ratingFi: noseRating },
@@ -290,6 +323,7 @@ export function describeDogSkills(traits: DogTraits): VerbalSkillItem[] {
     { key: 'honesty', labelFi: 'Rehellisyys', ratingFi: honestyRating },
     { key: 'grit', labelFi: 'Sitkeys ja into', ratingFi: gritRating },
     { key: 'obedience', labelFi: 'Tottelevaisuus', ratingFi: obedienceRating },
+    { key: 'cold', labelFi: 'Pakkasensieto', ratingFi: coldRating },
     { key: 'predator', labelFi: 'Petoverisyys', ratingFi: predatorRating },
   ];
 }
@@ -417,19 +451,26 @@ export function recordHuntDayForKennelDog(
       gritUp = a || b;
     }
 
+    const trainBonus = nextTraits.breedId === 'venajanajokoira' ? 6 : 0;
+
     let obedienceUp = false;
     if (summary.dogDistanceM >= 250) {
-      obedienceUp = roll1d100Upgrade(nextTraits, 'tottelevaisuus', rollFn, summary.harvestedCount > 0 ? 6 : 0);
+      obedienceUp = roll1d100Upgrade(
+        nextTraits,
+        'tottelevaisuus',
+        rollFn,
+        (summary.harvestedCount > 0 ? 6 : 0) + trainBonus
+      );
     }
 
     const expBonus =
-      summary.trialResult?.prizeClass === 'AJOK-1'
+      (summary.trialResult?.prizeClass === 'AJOK-1'
         ? 12
         : summary.harvestedCount > 0
         ? 10
         : summary.barkingDriveTimeSec >= 180
         ? 5
-        : 0;
+        : 0) + (nextTraits.breedId === 'venajanajokoira' ? 4 : 0);
     const expUp = roll1d100Upgrade(nextTraits, 'experience', rollFn, expBonus);
 
     const afterRatings = getRatingMap(nextTraits);

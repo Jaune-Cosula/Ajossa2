@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { BookOpen, Download, Plus, Trash2, Upload, X } from 'lucide-react';
+import { BookOpen, Check, Download, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
 import { LanguageSwitcher, useI18n } from '../i18n';
 import {
   formatDurationLoc,
@@ -76,6 +76,9 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
 }) => {
   const { lang, t } = useI18n();
   const [inspectedId, setInspectedId] = useState<string>(kennel.selectedDogId);
+  const [traineeNameInput, setTraineeNameInput] = useState<string>('');
+  const [editingName, setEditingName] = useState<boolean>(false);
+  const [renameDraft, setRenameDraft] = useState<string>('');
   const [fileFeedback, setFileFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const inspectedDog: KennelDog =
@@ -95,16 +98,39 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
       selectedDogId: kennel.selectedDogId,
     });
     setInspectedId(newDog.id);
+    setEditingName(false);
   };
 
-  const handleAddYoungTrainee = () => {
-    const newDog = createYoungTraineeDog(kennel.dogs.map((d) => d.traits.name));
+  const handleAddYoungTrainee = (breedId: 'suomenajokoira' | 'venajanajokoira' = 'suomenajokoira') => {
+    const newDog = createYoungTraineeDog(
+      kennel.dogs.map((d) => d.traits.name),
+      breedId,
+      traineeNameInput
+    );
     const nextDogs = [...kennel.dogs, newDog];
     onUpdateKennel({
       dogs: nextDogs,
       selectedDogId: kennel.selectedDogId,
     });
+    setTraineeNameInput('');
     setInspectedId(newDog.id);
+    setEditingName(false);
+  };
+
+  const handleCommitRename = () => {
+    const trimmed = renameDraft.trim();
+    if (!trimmed) {
+      setEditingName(false);
+      return;
+    }
+    const nextDogs = kennel.dogs.map((d) =>
+      d.id === inspectedDog.id ? { ...d, traits: { ...d.traits, name: trimmed } } : d
+    );
+    onUpdateKennel({
+      ...kennel,
+      dogs: nextDogs,
+    });
+    setEditingName(false);
   };
 
   const handleRemoveDog = (dogId: string) => {
@@ -211,6 +237,7 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
                     type="button"
                     onClick={() => {
                       setInspectedId(dog.id);
+                      setEditingName(false);
                       if (allowSelection && onSelectForHunt) {
                         onSelectForHunt(dog.id);
                       }
@@ -227,7 +254,7 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
                       </span>
                     </div>
                     <div className="mt-0.5 text-[11px] text-[#4C5850]">
-                      {getExperienceLevelLoc(dog.traits.experience, lang)}
+                      {getDogBreedLoc(dog.traits.breed, lang)} · {getExperienceLevelLoc(dog.traits.experience, lang)}
                     </div>
                     <div className="mt-0.5 font-mono text-[10px] text-[#66726A] tabular-nums">
                       {t.kennelRowStats(dog.huntsCount, barkMin, dog.totalHarvested)}
@@ -258,13 +285,29 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
         {/* Lisää koira tarhaan */}
         <div className="rounded-lg border border-[#E1E5DF] bg-white p-3 space-y-2">
           <div className="text-xs font-semibold text-[#1A201C]">{t.acquireDogTitle}</div>
+          <input
+            type="text"
+            maxLength={24}
+            value={traineeNameInput}
+            onChange={(e) => setTraineeNameInput(e.target.value)}
+            placeholder={t.traineeNamePlaceholder}
+            className="w-full rounded-md border border-[#D4D9D2] bg-[#FAFBF9] px-2.5 py-1.5 text-xs text-[#1A201C] placeholder:text-[#7A847D] focus:border-[#2F5233] focus:outline-none"
+          />
           <button
             type="button"
-            onClick={handleAddYoungTrainee}
+            onClick={() => handleAddYoungTrainee('suomenajokoira')}
             className="flex w-full items-center justify-center gap-1.5 rounded-md border border-[#2F5233]/35 bg-[#EDF3EE] px-2.5 py-2 text-xs font-semibold text-[#234127] transition-colors hover:bg-[#DFEBE1] whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>{t.addYoungTrainee}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleAddYoungTrainee('venajanajokoira')}
+            className="flex w-full items-center justify-center gap-1.5 rounded-md border border-[#2F5233]/35 bg-[#EDF3EE] px-2.5 py-2 text-xs font-semibold text-[#234127] transition-colors hover:bg-[#DFEBE1] whitespace-nowrap"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>{t.addYoungRussianTrainee}</span>
           </button>
 
           {availablePresets.length > 0 && (
@@ -275,12 +318,14 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
                   key={p.id ?? p.name}
                   type="button"
                   onClick={() => handleAddPreset(idx)}
-                  className="flex w-full items-center justify-between rounded-md border border-[#E1E5DF] bg-[#FAFBF9] px-2.5 py-1.5 text-left text-[11px] hover:border-[#2F5233] hover:bg-[#F3F7F3]"
+                  className="flex w-full items-center justify-between gap-2 rounded-md border border-[#E1E5DF] bg-[#FAFBF9] px-2.5 py-1.5 text-left text-[11px] hover:border-[#2F5233] hover:bg-[#F3F7F3]"
                 >
                   <span className="font-medium text-[#1A201C]">
                     + {p.name} ({t.ageYearsShort(p.ageYears)})
                   </span>
-                  <span className="text-[#5A655E]">{getExperienceLevelLoc(p.experience, lang)}</span>
+                  <span className="text-right text-[#5A655E]">
+                    {getDogBreedLoc(p.breed, lang)}
+                  </span>
                 </button>
               ))}
             </div>
@@ -344,9 +389,56 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
         <div className="rounded-lg border border-[#E1E5DF] bg-white p-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
-              <h3 className="font-display text-base font-bold text-[#1A201C]">
-                {inspectedDog.traits.name} · {getDogBreedLoc(inspectedDog.traits.breed, lang)}
-              </h3>
+              {editingName ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleCommitRename();
+                  }}
+                  className="flex items-center gap-1.5"
+                >
+                  <input
+                    type="text"
+                    maxLength={24}
+                    autoFocus
+                    value={renameDraft}
+                    onChange={(e) => setRenameDraft(e.target.value)}
+                    className="w-40 rounded-md border border-[#2F5233] bg-[#FAFBF9] px-2 py-0.5 font-display text-sm font-bold text-[#1A201C] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    title={t.saveNameTitle}
+                    className="rounded p-1 text-[#2F5233] hover:bg-[#EDF3EE]"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    title={t.cancelRenameTitle}
+                    onClick={() => setEditingName(false)}
+                    className="rounded p-1 text-[#5A655E] hover:bg-black/5"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </form>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <h3 className="font-display text-base font-bold text-[#1A201C]">
+                    {inspectedDog.traits.name} · {getDogBreedLoc(inspectedDog.traits.breed, lang)}
+                  </h3>
+                  <button
+                    type="button"
+                    title={t.renameDogTitle}
+                    onClick={() => {
+                      setRenameDraft(inspectedDog.traits.name);
+                      setEditingName(true);
+                    }}
+                    className="rounded p-1 text-[#66726A] hover:bg-[#EDF3EE] hover:text-[#2F5233]"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
               <div className="text-xs text-[#5A655E]">
                 {t.ageYearsShort(inspectedDog.traits.ageYears)} · {getExperienceLevelLoc(inspectedDog.traits.experience, lang)}
               </div>

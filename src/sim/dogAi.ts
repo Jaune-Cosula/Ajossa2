@@ -15,13 +15,19 @@ import {
 export function normalizeDogTraits(traits: DogTraits): DogTraits {
   const exp = traits.experience ?? 0.5;
   const tight = Math.max(0.15, Math.min(0.95, 1 - (traits.haukkuherkkyys ?? 0.55) * 0.55 + exp * 0.25));
+  const inferredBreedId =
+    traits.breedId ??
+    (traits.breed?.toLowerCase().includes('venäj') ? 'venajanajokoira' : 'suomenajokoira');
   return {
     ...traits,
+    breedId: inferredBreedId,
     tietyoskentely: traits.tietyoskentely ?? Number(((traits.jaljenvainu * 0.5 + traits.hukkatyoskentely * 0.5)).toFixed(2)),
     haukunSointu: traits.haukunSointu ?? Number((0.62 + traits.haukunKuuluvuus * 0.24).toFixed(2)),
     haukunKertovuus: traits.haukunKertovuus ?? Number((0.45 + exp * 0.35 + traits.ajovarmuus * 0.15).toFixed(2)),
     rehellisyys: traits.rehellisyys ?? Number(tight.toFixed(2)),
-    petoverisyys: traits.petoverisyys ?? 0.45,
+    pakkasenKestavyys:
+      traits.pakkasenKestavyys ?? (inferredBreedId === 'venajanajokoira' ? 0.88 : 0.56),
+    petoverisyys: traits.petoverisyys ?? (inferredBreedId === 'venajanajokoira' ? 0.78 : 0.45),
   };
 }
 
@@ -144,6 +150,68 @@ export const DOG_PRESETS: DogTraits[] = [
     kestavyys: 0.90,
     petoverisyys: 0.34,
   },
+  {
+    id: 'tundra',
+    breedId: 'venajanajokoira',
+    name: 'Tundra',
+    breed: 'Venäjänajokoira',
+    ageYears: 4.5,
+    descriptionFi:
+      'Vauhdikas, ilmavainuinen, petoverinen ja erittäin pakkasenkestävä venäjänajokoira. Ajaa reipasta tahtia ja tottelee ohjaajaa hyvin, mutta pitkän ajon päätteeksi luovuttaa hukalla suomenajokoiraa herkemmin.',
+    experience: 0.70,
+    haunLaajuus: 0.74,
+    haunTehokkuus: 0.72,
+    jaljenvainu: 0.76,
+    ilmavainu: 0.72,
+    yojaljenSelvitys: 0.70,
+    ajonopeus: 0.84,
+    ajovarmuus: 0.70,
+    hukkatyoskentely: 0.68,
+    tietyoskentely: 0.68,
+    haukkuherkkyys: 0.66,
+    haukunKuuluvuus: 0.80,
+    haukunSointu: 0.75,
+    haukunKertovuus: 0.70,
+    rehellisyys: 0.78,
+    metsastysinto: 0.80,
+    sitkeys: 0.52,
+    tottelevaisuus: 0.82,
+    yhteydenpito: 0.72,
+    kestavyys: 0.76,
+    pakkasenKestavyys: 0.92,
+    petoverisyys: 0.74,
+  },
+  {
+    id: 'burja',
+    breedId: 'venajanajokoira',
+    name: 'Burja',
+    breed: 'Venäjänajokoira',
+    ageYears: 6.0,
+    descriptionFi:
+      'Kokenut, ohjaajahakuinen ja äärimmäisen petoverinen pakkaskelien venäjänajokoira. Ottaa ajon vauhdilla, kestää kovat pakkaset väsymättä ja palaa kutsusta varmasti — mutta ketun tai supin haju pesee sillä jäniksen jäljen mennen tullen.',
+    experience: 0.84,
+    haunLaajuus: 0.76,
+    haunTehokkuus: 0.78,
+    jaljenvainu: 0.82,
+    ilmavainu: 0.64,
+    yojaljenSelvitys: 0.78,
+    ajonopeus: 0.80,
+    ajovarmuus: 0.77,
+    hukkatyoskentely: 0.74,
+    tietyoskentely: 0.74,
+    haukkuherkkyys: 0.60,
+    haukunKuuluvuus: 0.82,
+    haukunSointu: 0.77,
+    haukunKertovuus: 0.76,
+    rehellisyys: 0.84,
+    metsastysinto: 0.82,
+    sitkeys: 0.56,
+    tottelevaisuus: 0.86,
+    yhteydenpito: 0.76,
+    kestavyys: 0.78,
+    pakkasenKestavyys: 0.94,
+    petoverisyys: 0.90,
+  },
 ];
 
 export function createDog(startPos: Vec2, traits: DogTraits = DEFAULT_FINNISH_HOUND): DogState {
@@ -224,16 +292,23 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
     onRaccoonDogGrabbed,
   } = ctx;
 
+  // Pakkanen rasittaa vähemmän pakkasenkestävää koiraa (esim. venäjänajokoira)
+  const frostSeverity = weather.temperatureC < -5 ? Math.min(1, (-5 - weather.temperatureC) / 14) : 0;
+  const coldResistance =
+    dog.traits.pakkasenKestavyys ?? (dog.traits.breedId === 'venajanajokoira' ? 0.88 : 0.56);
+  const coldFatigueMult = 1.0 + frostSeverity * Math.max(0.02, 0.34 - coldResistance * 0.30);
+  const coldWorkFactor = 1.0 - frostSeverity * Math.max(0, 0.14 - coldResistance * 0.13);
+
   // Väsymys kertyy työn rasittavuuden mukaan
   const fatigueCost =
     dog.mode === 'KYTKETTYNA'
       ? -0.00004
-      : dog.mode === 'AJO' || dog.mode === 'YLOSOTTO'
-      ? 0.000055
-      : 0.00003;
+      : (dog.mode === 'AJO' || dog.mode === 'YLOSOTTO'
+          ? 0.000055
+          : 0.00003) * coldFatigueMult;
   const enduranceDiv = 0.7 + dog.traits.kestavyys * 0.65;
   dog.fatigue = Math.max(0, Math.min(0.95, dog.fatigue + (fatigueCost * dtSec) / enduranceDiv));
-  const fatigueFactor = 1.0 - dog.fatigue * 0.35;
+  const fatigueFactor = (1.0 - dog.fatigue * 0.35) * coldWorkFactor;
 
   if (dog.remuCooldownSec > 0) {
     dog.remuCooldownSec = Math.max(0, dog.remuCooldownSec - dtSec);
@@ -351,7 +426,12 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
     if (sp === 'SUPIKOIRA') {
       if (peto < 0.16) continue;
       if (animal && timeSec - animal.lastEncounterSec < 180) continue;
-      if (dog.mode === 'AJO' && dog.activeHareId && dog.activeHareId !== ev.node.hareId && (peto < 0.62 || ev.ageSec > 120)) {
+      if (
+        dog.mode === 'AJO' &&
+        dog.activeHareId &&
+        dog.activeHareId !== ev.node.hareId &&
+        (peto < 0.62 || ev.ageSec > (peto >= 0.84 ? 220 : 120))
+      ) {
         continue;
       }
     } else if (sp === 'KETTU') {
@@ -399,16 +479,31 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
     const chasedHareBonus =
       dog.activeHareId && ev.node.hareId === dog.activeHareId ? 0.55 : 0;
 
-    // Korkea petoverisyys: kuuma ketunjälki houkuttelee vaihtamaan kesken jänisajonkin
+    // Korkea petoverisyys: pedon haju voi viedä voiton jäniksestä jopa kesken jänisajon
     let predatorBonus = 0;
     if (sp === 'KETTU') {
-      if (dog.mode === 'AJO' && dog.activeHareId && dog.activeHareId !== ev.node.hareId && peto >= 0.68 && ev.ageSec < 160 && ev.effectiveStrength > 0.30) {
+      if (peto >= 0.84) {
+        predatorBonus = 1.45 + peto * 1.25;
+      } else if (
+        dog.mode === 'AJO' &&
+        dog.activeHareId &&
+        dog.activeHareId !== ev.node.hareId &&
+        peto >= 0.68 &&
+        ev.ageSec < 160 &&
+        ev.effectiveStrength > 0.30
+      ) {
         predatorBonus = 0.85 + peto * 0.95;
       } else {
         predatorBonus = (peto - 0.35) * 0.7;
       }
-    } else if (sp === 'SUPIKOIRA' && dog.mode !== 'AJO') {
-      predatorBonus = (peto - 0.15) * 0.65;
+    } else if (sp === 'SUPIKOIRA') {
+      if (peto >= 0.84) {
+        predatorBonus = 1.25 + peto * 1.1;
+      } else if (dog.mode !== 'AJO') {
+        predatorBonus = (peto - 0.15) * 0.65;
+      } else if (peto >= 0.62 && dog.activeHareId && dog.activeHareId !== ev.node.hareId && ev.ageSec < 120) {
+        predatorBonus = 0.75 + peto * 0.65;
+      }
     }
 
     const score =
@@ -447,20 +542,26 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
     const dx = h.pos.x - dog.pos.x;
     const dy = h.pos.y - dog.pos.y;
     const d = Math.hypot(dx, dy);
+    let matched = false;
     if (d <= dogSightRange && (h.behavior === 'PAKO_AJO' || h.behavior === 'VAROVAINEN' || h.behavior === 'MAKUULLA' || h.behavior === 'SEISONNASSA')) {
-      visualFlushHare = h;
-      break;
-    }
-    // Ilmavainulla toimiva koira voi saada tuulen alta suoran hajun makuulla olevasta riistasta
-    if (d <= airScentBase * 1.35 && (h.behavior === 'MAKUULLA' || h.behavior === 'VAROVAINEN')) {
+      matched = true;
+    } else if (d <= airScentBase * 1.35 && (h.behavior === 'MAKUULLA' || h.behavior === 'VAROVAINEN')) {
+      // Ilmavainulla toimiva koira voi saada tuulen alta suoran hajun makuulla olevasta riistasta
       const windToDog = Math.atan2(dog.pos.y - h.pos.y, dog.pos.x - h.pos.x);
       const windAlign = Math.cos(windToDog - weather.windDirRad);
       const supiAirBonus = hSp === 'SUPIKOIRA' ? 1.3 : 1.0;
       const effectiveAirRange = airScentBase * (windAlign > 0.25 ? 1.15 : 0.65) * supiAirBonus;
       if (d <= effectiveAirRange) {
-        visualFlushHare = h;
-        break;
+        matched = true;
       }
+    }
+    if (matched) {
+      const isPred = hSp === 'KETTU' || hSp === 'SUPIKOIRA';
+      const curIsPred = visualFlushHare?.profile.species === 'KETTU' || visualFlushHare?.profile.species === 'SUPIKOIRA';
+      if (!visualFlushHare || (peto >= 0.80 && isPred && !curIsPred)) {
+        visualFlushHare = h;
+      }
+      if (peto < 0.80 || isPred) break;
     }
   }
 
@@ -860,13 +961,19 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
 
     case 'AJO': {
       if (visualFlushHare) {
+        const flushSp = visualFlushHare.profile.species;
         if (
           dog.activeHareId &&
           dog.activeHareId !== visualFlushHare.profile.id &&
-          visualFlushHare.profile.species === 'KETTU' &&
-          peto >= 0.68
+          ((flushSp === 'KETTU' && peto >= 0.68) || (flushSp === 'SUPIKOIRA' && peto >= 0.78))
         ) {
-          onEvent?.('KOIRA', `${dog.traits.name} vaihtoi kesken ajon ketun jäljelle!`, true);
+          onEvent?.(
+            'KOIRA',
+            flushSp === 'SUPIKOIRA'
+              ? `${dog.traits.name} vaihtoi kesken ajon supikoiran jäljelle!`
+              : `${dog.traits.name} vaihtoi kesken ajon ketun jäljelle!`,
+            true
+          );
           dog.activeHareId = visualFlushHare.profile.id;
         } else if (!dog.activeHareId) {
           dog.activeHareId = visualFlushHare.profile.id;
@@ -877,16 +984,23 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
 
       if (bestScent && bestScent.effectiveStrength >= minDetectThreshold) {
         const bestAnimal = animalById.get(bestScent.hareId);
+        const bestSpecies = bestAnimal?.profile.species;
+        const maxSwitchAge = peto >= 0.84 ? 240 : 160;
         if (!dog.activeHareId) {
           dog.activeHareId = bestScent.hareId;
         } else if (
           dog.activeHareId !== bestScent.hareId &&
-          bestAnimal?.profile.species === 'KETTU' &&
-          peto >= 0.68 &&
-          bestScent.ageSec < 160
+          ((bestSpecies === 'KETTU' && peto >= 0.68 && bestScent.ageSec < maxSwitchAge) ||
+            (bestSpecies === 'SUPIKOIRA' && peto >= 0.75 && bestScent.ageSec < (peto >= 0.84 ? 200 : 120)))
         ) {
           dog.activeHareId = bestScent.hareId;
-          onEvent?.('KOIRA', `${dog.traits.name} vaihtoi kesken ajon ketun jäljelle!`, true);
+          onEvent?.(
+            'KOIRA',
+            bestSpecies === 'SUPIKOIRA'
+              ? `${dog.traits.name} vaihtoi kesken ajon supikoiran jäljelle!`
+              : `${dog.traits.name} vaihtoi kesken ajon ketun jäljelle!`,
+            true
+          );
         }
         dog.currentTarget = { x: bestScent.x, y: bestScent.y };
         dog.lastStrongScentPos = { x: bestScent.x, y: bestScent.y };
@@ -1060,8 +1174,11 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
         break;
       }
 
-      // Sitkeyden ja väsymyksen mukainen maksimiaika hukalla
-      const maxLossSec = (150 + dog.traits.sitkeys * 340) * (1.0 - dog.fatigue * 0.45);
+      // Sitkeyden ja väsymyksen mukainen maksimiaika hukalla (venäjänajokoira luovuttaa pitkän ajon päätteeksi hieman herkemmin)
+      const breedTiredQuitMult =
+        dog.traits.breedId === 'venajanajokoira' && dog.fatigue > 0.32 ? 0.86 : 1.0;
+      const maxLossSec =
+        (150 + dog.traits.sitkeys * 340) * (1.0 - dog.fatigue * 0.45) * breedTiredQuitMult;
       if (dog.lossDurationSec > maxLossSec) {
         if (dog.traits.metsastysinto > 0.5 && dog.fatigue < 0.78) {
           transitionDogMode(dog, 'HAUN_JATKAMINEN', timeSec, onEvent, `${dog.traits.name} ei selvittänyt hukkaa ja jatkoi itsenäistä hakua.`);
