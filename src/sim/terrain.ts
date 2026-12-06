@@ -26,7 +26,7 @@ export const MAP_PRESETS: MapPreset[] = [
     nameFi: 'Pöyrysjärvi',
     subtitleFi: 'Suot, mäet ja suolampi',
     descriptionFi:
-      'Palomäen metsäiset selänteet, ojitetut Sammalsuo ja Pöyryssuo, keskellä suota kimalteleva Pöyrysjärvi sekä Vehkomaan ja Koivuston peltolaidat.',
+      'Palomäen, Lapiosuonmäen ja Hakalanmäen selänteet, ojitetut Sammalsuo, Pöyryssuo ja Pyöräsuo, suolampi Pöyrysjärvi sekä Vehkomaan ja Kuokkamaan peltokuvioita.',
   },
 ];
 
@@ -47,6 +47,7 @@ export interface NamedPlace {
   kind: 'ALUE' | 'SUO' | 'KANGAS' | 'PELTO' | 'VESI';
   pos: Vec2;
   spotHeight?: string;
+  spotPos?: Vec2;
 }
 
 export interface DenSite {
@@ -513,8 +514,9 @@ export class WorldMap {
   }
 
   /**
-   * Kartta 3: Pöyrysjärvi — Palomäen harjanteet, Sammalsuo & Pöyryssuo,
-   * keskellä suota sijaitseva Pöyrysjärvi sekä Vehkomaan ja Koivuston peltokuvioita.
+   * Kartta 3: Pöyrysjärvi — tarkka MML-mukaelma: Vohlanmäki, Hilsdal, Hakalanmäki,
+   * Kuokkamaa, Pyöräsuo, Vihtorinmäki, Palomäki (80.0 m), Lapiosuo & Lapiosuonmäki,
+   * Vehkomaa, Mäyrämäki, Sorsamaa, Maijaniitty, Sammalsuo, Pöyryssuo, Pöyrysjärvi (61.4 m) ja Kesselsuo.
    */
   private generatePoyrysjarvi(seed: number): void {
     const rng = new SeededRandom(seed ^ 0x6a09e667);
@@ -523,7 +525,16 @@ export class WorldMap {
     const coverNoise = new ValueNoise2D(seed ^ 0xa54ff53a);
     const detailNoise = new ValueNoise2D(seed ^ 0x510e527f);
 
-    const hillBump = (wx: number, wy: number, cx: number, cy: number, rx: number, ry: number, rot: number, height: number): number => {
+    const hillBump = (
+      wx: number,
+      wy: number,
+      cx: number,
+      cy: number,
+      rx: number,
+      ry: number,
+      rot: number,
+      height: number
+    ): number => {
       const cos = Math.cos(rot);
       const sin = Math.sin(rot);
       const dx = wx - cx;
@@ -531,50 +542,54 @@ export class WorldMap {
       const lx = (dx * cos + dy * sin) / rx;
       const ly = (-dx * sin + dy * cos) / ry;
       const d2 = lx * lx + ly * ly;
-      if (d2 >= 1.8) return 0;
-      return height * Math.exp(-d2 * 1.9);
+      if (d2 >= 2.0) return 0;
+      return height * Math.exp(-d2 * 1.85);
     };
 
-    const pondCenter = { x: 1500 + rng.range(-25, 25), y: 2140 + rng.range(-25, 25) };
+    const pondCenter = { x: 1850 + rng.range(-18, 18), y: 2440 + rng.range(-18, 18) };
 
-    // 1. Korkeuserot (60 m – 84 m) ja perusmetsätyypit
+    // 1. Korkeuserot (58 m – 84 m) kuvan mäkien ja suoaltaiden mukaan
     for (let gy = 0; gy < GRID_DIM; gy++) {
       for (let gx = 0; gx < GRID_DIM; gx++) {
         const wx = (gx + 0.5) * CELL_SIZE_M;
         const wy = (gy + 0.5) * CELL_SIZE_M;
 
-        const baseNoise = elevNoise.fbm(wx / 720, wy / 720, 4, 0.52, 2.0) * 6.5;
+        const baseNoise = elevNoise.fbm(wx / 680, wy / 680, 4, 0.5, 2.0) * 5.2;
 
-        // Keskellä kulkeva SSW–NNE suopainanne (Pöyryssuo -> Sammalsuo)
-        const basinLineX = 1480 + (2200 - wy) * 0.14;
+        // Keskellä ja koillisessa kulkeva laaja SSW–NNE suoallas (Pöyryssuo -> Sammalsuo -> Mäyrämäen suo)
+        const basinLineX = 1860 + (2400 - wy) * 0.24;
         const basinDist = Math.abs(wx - basinLineX);
-        const basinDip = -6.0 * Math.exp(-(basinDist * basinDist) / (460 * 460));
+        const basinDip = -5.5 * Math.exp(-(basinDist * basinDist) / (500 * 500));
 
-        // Lännen ja idän mäkikummut (Palomäki 80.0 m + harjanteet)
         let hills = 0;
-        hills += hillBump(wx, wy, 840, 1120, 260, 230, 0.15, 19.2);   // Palomäki (n. 80 m)
-        hills += hillBump(wx, wy, 1320, 1120, 145, 340, 0.22, 16.5);  // Sammalsuon länsiharjanne
-        hills += hillBump(wx, wy, 1080, 740, 190, 180, -0.2, 13.5);   // Pohjoiskumpu
-        hills += hillBump(wx, wy, 440, 1520, 220, 260, 0.1, 14.5);    // Länsikumpu
-        hills += hillBump(wx, wy, 680, 2360, 240, 270, -0.15, 12.8);  // Lounaisselänne
-        hills += hillBump(wx, wy, 2260, 2140, 195, 275, -0.22, 15.2); // Pöyryssuon itäkumpu
-        hills += hillBump(wx, wy, 2600, 740, 185, 225, 0.18, 15.0);   // Koilliskumpu
-        hills += hillBump(wx, wy, 2120, 2860, 240, 180, 0.1, 11.5);   // Kaakkoismäki
+        hills += hillBump(wx, wy, 320, 260, 220, 230, -0.15, 19.5);  // Vohlanmäki (80 m+)
+        hills += hillBump(wx, wy, 350, 1740, 145, 230, -0.12, 14.5); // Hakalanmäen saareke
+        hills += hillBump(wx, wy, 900, 420, 150, 190, 0.1, 13.0);    // Kumpu Kuokkamaan länsipuolella
+        hills += hillBump(wx, wy, 1380, 1020, 200, 210, 0.08, 18.0); // Palomäki
+        hills += hillBump(wx, wy, 1140, 1260, 165, 185, -0.22, 18.6);// Palomäen 80.0 m lakikumpu
+        hills += hillBump(wx, wy, 920, 1740, 165, 220, 0.08, 15.2);  // Länsikumpu Palomäestä etelään
+        hills += hillBump(wx, wy, 1580, 680, 150, 160, 0.18, 15.5);  // Vihtorinmäki
+        hills += hillBump(wx, wy, 1840, 1180, 140, 310, 0.28, 18.5); // Lapiosuonmäki (80 m harjanne)
+        hills += hillBump(wx, wy, 1610, 1840, 155, 210, 0.35, 17.8); // Lapiosuonmäen eteläjatke
+        hills += hillBump(wx, wy, 2360, 780, 145, 120, -0.1, 9.5);   // Mäyrämäen suosaareke
+        hills += hillBump(wx, wy, 2560, 2440, 195, 270, -0.18, 16.5);// Pöyryssuon itäinen taimikkomäki
+        hills += hillBump(wx, wy, 2860, 740, 180, 210, 0.15, 14.0);  // Koilliskumpu (Maijaniityn alla)
+        hills += hillBump(wx, wy, 1180, 2560, 165, 210, -0.1, 13.5); // Lounaisharjanne
 
-        // Loiva itäinen peltolaakso (~59–62 m)
-        const eastLow = wx > 2300 ? -((wx - 2300) / 700) * 3.8 : 0;
+        // Idän peltolaakso (~59–62 m)
+        const eastLow = wx > 2500 && wy < 2100 ? -((wx - 2500) / 500) * 3.5 : 0;
 
-        const elevM = Math.max(57.5, Math.min(84.5, 62.5 + baseNoise + basinDip + hills + eastLow));
+        const elevM = Math.max(57.5, Math.min(84.5, 62.2 + baseNoise + basinDip + hills + eastLow));
         this.elevation[this.idx(gx, gy)] = elevM;
 
-        const moist = moistureNoise.fbm(wx / 640, wy / 640, 3, 0.54, 2.0);
-        const cover = coverNoise.fbm(wx / 430 + 4.2, wy / 430 + 7.1, 3, 0.5, 2.0);
-        const detail = detailNoise.fbm(wx / 210 + 9.5, wy / 210 + 3.8, 2, 0.5, 2.0);
+        const moist = moistureNoise.fbm(wx / 620, wy / 620, 3, 0.54, 2.0);
+        const cover = coverNoise.fbm(wx / 410 + 4.2, wy / 410 + 7.1, 3, 0.5, 2.0);
+        const detail = detailNoise.fbm(wx / 200 + 9.5, wy / 200 + 3.8, 2, 0.5, 2.0);
 
         let terrain: TerrainType = 'SEKAMETSA';
-        if (elevM > 73.5 && moist < 0.56) {
+        if (elevM > 74.0 && moist < 0.56) {
           terrain = 'MANNIKKO';
-        } else if (cover > 0.60 && detail > 0.46) {
+        } else if (cover > 0.61 && detail > 0.46) {
           terrain = 'TAIMIKKO';
         } else if (moist > 0.50 && cover > 0.44) {
           terrain = 'KUUSIKKO';
@@ -587,24 +602,27 @@ export class WorldMap {
       }
     }
 
-    // 2. Laaja SSW–NNE suoallas: Pöyryssuo ja Sammalsuo + reunasuot
+    // 2. Suoalueet: Pöyryssuo, Sammalsuo, Lapiosuo, Pyöräsuo ja Kesselsuo
     const mireLobes: [number, number, number, number, number][] = [
-      [1620, 2620, 420, 340, 0.25],
-      [1820, 2320, 310, 290, -0.15],
-      [1540, 2060, 330, 340, 0.18], // Pöyryssuo & lampiympäristö
-      [1720, 1740, 260, 290, 0.22],
-      [1660, 1340, 240, 320, 0.14], // Sammalsuo
-      [1760, 860, 280, 300, 0.28],
-      [1940, 560, 250, 210, -0.1],
-      [1210, 1390, 110, 175, 0.28], // Kapea notkosuo Palomäen ja Sammalsuon välissä
-      [960, 210, 250, 145, -0.18], // Pohjoinen reunasuo
-      [420, 2240, 155, 195, 0.12],  // Länsilaidan pikku suo
+      [1940, 2720, 460, 340, 0.22],  // Eteläinen Pöyryssuo
+      [1960, 2240, 410, 380, 0.18],  // Pöyryssuo & Sammalsuo
+      [2160, 1680, 380, 380, 0.24],  // Sammalsuo
+      [2340, 1020, 360, 320, 0.22],  // Pohjoisosa (Mäyrämäen ympäristö)
+      [1680, 1480, 105, 225, 0.26],  // Lapiosuo (kapea suo Palomäen & Lapiosuonmäen välissä)
+      [1680, 1140, 95, 170, 0.22],
+      [1520, 160, 310, 195, -0.1],   // Pyöräsuo pohjoisessa
+      [1480, 2860, 190, 150, 0.1],   // Kesselsuo etelässä
+      [1350, 2220, 145, 115, 0.2],   // Pieni ojitettu suo Palomäen eteläpuolella
+      [940, 2560, 110, 180, 0.05],   // Lounainen kapea suo
     ];
     for (const [cx, cy, rx, ry, rot] of mireLobes) {
       this.stampEllipse(cx, cy, rx, ry, rot, 'SUO');
     }
 
-    // Tasoita suoaltaan korkeutta hieman lähellä lampea
+    // Mäyrämäki: selkeä metsäsaareke keskellä pohjoista suota (Vehkomaan eteläpuolella)
+    this.stampEllipse(2360, 780, 145, 105, -0.08, 'MANNIKKO');
+
+    // Tasoita korkeutta lähellä Pöyrysjärveä (61.4 m)
     for (let gy = 0; gy < GRID_DIM; gy++) {
       for (let gx = 0; gx < GRID_DIM; gx++) {
         const wx = (gx + 0.5) * CELL_SIZE_M;
@@ -613,101 +631,118 @@ export class WorldMap {
         if (dPond < 220) {
           const blend = Math.max(0, 1 - dPond / 220);
           const idx = this.idx(gx, gy);
-          this.elevation[idx] = this.elevation[idx] * (1 - blend * 0.75) + 61.4 * (blend * 0.75);
+          this.elevation[idx] = this.elevation[idx] * (1 - blend * 0.78) + 61.4 * (blend * 0.78);
         }
       }
     }
 
-    // 3. Pöyrysjärvi (suolampi keskellä Pöyryssuota, n. 61.4 m)
-    this.stampPond(pondCenter.x, pondCenter.y, 108, 78, seed ^ 0x243f6a88);
+    // 3. Pöyrysjärvi (suolampi keskellä Pöyryssuota, 61.4 m) + neva/rahkareunus koillispuolella
+    this.stampEllipse(pondCenter.x + 48, pondCenter.y - 38, 145, 140, 0.2, 'HAKKUU');
+    this.stampPond(pondCenter.x, pondCenter.y, 110, 82, seed ^ 0x243f6a88);
 
-    // 4. Kuvien mukaiset viljelyspellot: Länsireuna, Vehkomaa (N/NE) ja Koivusto (E/SE)
-    this.stampRotatedRect(115, 1580, 135, 860, 0.04, 'PELTO');       // Länsilaidan pitkä pelto
-    this.stampRotatedRect(580, 440, 255, 105, 0.22, 'PELTO');        // Luoteispelto
-    this.stampRotatedRect(1840, 220, 360, 145, -0.16, 'PELTO');      // Vehkomaan peltoaukea
-    this.stampRotatedRect(2460, 260, 340, 215, 0.08, 'PELTO');       // Koillisen peltolohkot
-    this.stampRotatedRect(2670, 1580, 265, 385, -0.22, 'PELTO');     // Koivuston isot pellot
-    this.stampRotatedRect(2890, 1280, 170, 235, -0.15, 'PELTO');
-    this.stampRotatedRect(2640, 2740, 285, 175, -0.28, 'PELTO');     // Kaakkoispelto
+    // 4. Pellot tarkasti kuvan peltokuvioiden mukaan:
+    // Länsipuolen iso peltoaukea (Hilsdal & Hakalanmäen ympäristö)
+    this.stampRotatedRect(420, 1520, 315, 980, 0.03, 'PELTO');
+    this.stampRotatedRect(180, 2540, 260, 420, 0.12, 'PELTO');
+    // Hakalanmäen metsäsaareke keskellä länsipeltoa!
+    this.stampEllipse(355, 1740, 130, 235, -0.14, 'MANNIKKO');
+    this.stampEllipse(355, 1710, 85, 145, -0.14, 'KUUSIKKO');
 
-    // 5. Tiheät taimikot, kuusikot ja hakkuuaukea (mm. itärinne & etelän aukko)
+    // Kuokkamaa (pitkänomainen luoteispelto)
+    this.stampRotatedRect(1120, 455, 285, 95, 0.24, 'PELTO');
+    // Vehkomaa (laaja peltoaukea pohjoisessa/koillisessa)
+    this.stampRotatedRect(2260, 340, 395, 185, -0.22, 'PELTO');
+    // Maijaniitty & Sorsamaan itälaidan pellot
+    this.stampRotatedRect(2840, 1420, 240, 480, -0.24, 'PELTO');
+    this.stampRotatedRect(2620, 1020, 95, 125, -0.18, 'PELTO');
+    this.stampRotatedRect(2920, 320, 180, 210, -0.15, 'PELTO');
+    this.stampRotatedRect(2860, 2760, 240, 210, -0.25, 'PELTO');
+
+    // 5. Kuvan mukaiset taimikot, kuusikot ja aukiot
     const specialStands: [number, number, number, number, number, TerrainType][] = [
-      [2240, 2160, 135, 175, -0.2, 'TAIMIKKO'],  // Itärinteen taimikko (kuten kuvassa)
-      [2560, 740, 125, 150, 0.15, 'TAIMIKKO'],   // Koillismäen taimikko
-      [780, 220, 140, 100, -0.2, 'TAIMIKKO'],    // Luoteissuon reunan taimikko
-      [1130, 2690, 150, 125, 0.12, 'HAKKUU'],    // Etelälaidan aukko (kuten kuvassa)
-      [340, 1340, 105, 85, 0.3, 'HAKKUU'],
-      [1310, 1140, 110, 220, 0.2, 'KUUSIKKO'],   // Sammalsuon länsirinteen kuusikko
-      [620, 1560, 140, 180, -0.1, 'KUUSIKKO'],
-      [880, 2260, 150, 140, 0.2, 'TAIMIKKO'],
+      [2560, 2440, 155, 225, -0.18, 'TAIMIKKO'], // Itärinteen iso vihreäviivoitettu taimikkomäki
+      [1220, 210, 145, 95, -0.22, 'TAIMIKKO'],   // Pyöräsuon länsipuolen taimikko
+      [2840, 740, 125, 165, 0.15, 'TAIMIKKO'],   // Koilliskummun taimikko
+      [1840, 1180, 100, 220, 0.28, 'KUUSIKKO'],  // Lapiosuonmäen rinnekuusikko
+      [1380, 1020, 140, 160, 0.1, 'KUUSIKKO'],   // Palomäen kuusikko
+      [880, 1140, 120, 100, 0.1, 'HAKKUU'],      // Hilsdal/Palomäki länsilaita (keltainen aukko kuvassa)
+      [1140, 2560, 120, 120, 0.1, 'SEKAMETSA'],
     ];
     for (const [cx, cy, rx, ry, rot, kind] of specialStands) {
       this.stampEllipse(cx, cy, rx, ry, rot, kind);
     }
 
-    // 6. Päätie (Vehkomaantie), metsä-/peltotiet ja polut
+    // 6. Päätie (punainen MML-tie kuvan reittiä pitkin) ja peltotiet / polut
     const mainRoad: Vec2[] = [
-      { x: 0, y: 1080 },
-      { x: 680, y: 890 },
-      { x: 1120, y: 960 },
-      { x: 1470, y: 560 },
-      { x: 1850, y: 360 },
-      { x: 2580, y: 230 },
-      { x: 3000, y: 410 },
+      { x: 0, y: 1220 },
+      { x: 580, y: 1050 },
+      { x: 1120, y: 840 },
+      { x: 1440, y: 740 },
+      { x: 1640, y: 890 },
+      { x: 1860, y: 720 },
+      { x: 1860, y: 260 },
+      { x: 1920, y: 0 },
     ];
-    const paloRoad: Vec2[] = [
-      { x: 580, y: 915 },
-      { x: 720, y: 1280 },
-      { x: 980, y: 1680 },
-      { x: 1260, y: 1940 },
+    const hakalaLoopRoad: Vec2[] = [
+      { x: 240, y: 1150 },
+      { x: 210, y: 1450 },
+      { x: 95, y: 1780 },
+      { x: 260, y: 2240 },
+      { x: 435, y: 2110 },
+      { x: 410, y: 1520 },
+      { x: 255, y: 1360 },
     ];
-    const poyrysRoad: Vec2[] = [
-      { x: 2320, y: 1920 },
-      { x: 2170, y: 2450 },
-      { x: 2100, y: 3000 },
+    const paloDiagRoad: Vec2[] = [
+      { x: 980, y: 980 },
+      { x: 1180, y: 1360 },
+      { x: 1400, y: 1820 },
+      { x: 1680, y: 2240 },
     ];
-    const koivustoRoad: Vec2[] = [
-      { x: 2620, y: 1560 },
-      { x: 2980, y: 1470 },
+    const vehkomaaRoad: Vec2[] = [
+      { x: 1860, y: 720 },
+      { x: 2480, y: 520 },
+      { x: 2760, y: 0 },
+    ];
+    const eastHillRoad: Vec2[] = [
+      { x: 2580, y: 2320 },
+      { x: 2460, y: 2680 },
+      { x: 2340, y: 3000 },
     ];
 
     this.roads.push(
       { id: 'tie-vehkomaa', kind: 'METSATIE', nameFi: 'Vehkomaantie', points: this.subdividePolyline(mainRoad, 35), widthM: 9 },
-      { id: 'tie-palomaki', kind: 'PELTOTIE', nameFi: 'Palomäentie', points: this.subdividePolyline(paloRoad, 35), widthM: 6.5 },
-      { id: 'tie-poyryssuo', kind: 'PELTOTIE', nameFi: 'Pöyryssuontie', points: this.subdividePolyline(poyrysRoad, 35), widthM: 6.5 },
-      { id: 'tie-koivusto', kind: 'PELTOTIE', nameFi: 'Koivustontie', points: this.subdividePolyline(koivustoRoad, 35), widthM: 6.0 }
+      { id: 'tie-hakala', kind: 'PELTOTIE', nameFi: 'Hakalanmäentie', points: this.subdividePolyline(hakalaLoopRoad, 35), widthM: 6.5 },
+      { id: 'tie-palomaki', kind: 'PELTOTIE', nameFi: 'Palomäentie', points: this.subdividePolyline(paloDiagRoad, 35), widthM: 6.5 },
+      { id: 'tie-koivikko', kind: 'PELTOTIE', nameFi: 'Sorsamaantie', points: this.subdividePolyline(vehkomaaRoad, 35), widthM: 6.5 },
+      { id: 'tie-poyryssuo', kind: 'PELTOTIE', nameFi: 'Pöyryssuontie', points: this.subdividePolyline(eastHillRoad, 35), widthM: 6.5 }
     );
 
-    const pathSammal: Vec2[] = [
-      { x: 1470, y: 720 },
-      { x: 1460, y: 1260 },
-      { x: 1340, y: 1740 },
-      { x: 1120, y: 2260 },
+    const pathLapiosuo: Vec2[] = [
+      { x: 1960, y: 720 },
+      { x: 1980, y: 1280 },
+      { x: 1780, y: 1780 },
+      { x: 1620, y: 2060 },
+      { x: 1260, y: 2020 },
+      { x: 740, y: 1940 },
     ];
-    const pathPaloWest: Vec2[] = [
-      { x: 250, y: 1980 },
-      { x: 760, y: 1960 },
-      { x: 980, y: 1680 },
-    ];
-    const pathEast: Vec2[] = [
-      { x: 2560, y: 1120 },
-      { x: 2640, y: 1520 },
-      { x: 2320, y: 1920 },
+    const pathSorsamaa: Vec2[] = [
+      { x: 2620, y: 980 },
+      { x: 2720, y: 1460 },
+      { x: 2920, y: 1680 },
     ];
 
     this.paths.push(
-      { id: 'polku-sammalsuo', kind: 'POLKU', points: this.subdividePolyline(pathSammal, 35), widthM: 5 },
-      { id: 'polku-palomaki', kind: 'POLKU', points: this.subdividePolyline(pathPaloWest, 35), widthM: 5 },
-      { id: 'polku-koivusto', kind: 'POLKU', points: this.subdividePolyline(pathEast, 35), widthM: 5 }
+      { id: 'polku-lapiosuo', kind: 'POLKU', points: this.subdividePolyline(pathLapiosuo, 35), widthM: 5 },
+      { id: 'polku-sorsamaa', kind: 'POLKU', points: this.subdividePolyline(pathSorsamaa, 35), widthM: 5 }
     );
 
-    // 7. Suon kalanruoto-ojitus (Pöyryssuo & Sammalsuo) sekä pelto- ja metsäojat
+    // 7. Suon kalanruoto-ojitus (Pöyryssuo, Mäyrämäen suo, Pyöräsuo & Lapiosuo)
     const mainDitch: Vec2[] = [
-      { x: 1680, y: 2860 },
-      { x: 1610, y: 2230 },
-      { x: 1950, y: 1810 },
-      { x: 2310, y: 1320 },
-      { x: 2560, y: 640 },
+      { x: 2140, y: 2920 },
+      { x: 1960, y: 2490 },
+      { x: 2260, y: 2040 },
+      { x: 2560, y: 1420 },
+      { x: 2620, y: 940 },
     ];
     this.ditches.push({
       id: 'oja-valta',
@@ -716,24 +751,27 @@ export class WorldMap {
       widthM: 5.8,
     });
 
-    // Kalanruoto-sivuojat Pöyryssuolla (kaakko-luode suuntaiset rinnakkaisojat)
-    const herringOrigins: [number, number, number, number][] = [
-      [1640, 2760, 1980, 2940],
-      [1630, 2610, 2030, 2810],
-      [1620, 2460, 2060, 2660],
-      [1610, 2310, 2040, 2500],
-      [1740, 2120, 2060, 2280],
-      [1610, 2560, 1340, 2720],
-      [1600, 2380, 1360, 2520],
-      // Sammalsuon pohjoisosan ojitus
-      [1660, 620, 2120, 480],
-      [1640, 760, 2120, 620],
-      [1620, 900, 2040, 770],
-      // Koivuston pelto-ojat & Palomäen länsipuro
-      [2520, 1340, 2920, 1780],
-      [480, 1360, 820, 1680],
+    const ditchLines: [number, number, number, number][] = [
+      // Pöyryssuon eteläinen kalanruoto-ojitus
+      [2040, 2790, 2380, 2960],
+      [2010, 2650, 2400, 2840],
+      [1970, 2510, 2390, 2700],
+      [2060, 2360, 2390, 2510],
+      [1960, 2490, 1740, 2660],
+      [1940, 2640, 1720, 2820],
+      // Mäyrämäen suon ja Sorsamaan viiva-ojat
+      [1960, 860, 2500, 680],
+      [1980, 990, 2540, 800],
+      [2000, 1120, 2560, 930],
+      // Pyöräsuon pohjoinen ojitus
+      [1340, 120, 1740, 40],
+      [1360, 230, 1760, 150],
+      // Lapiosuon ja länsireunan ojat
+      [1640, 1680, 1740, 1280],
+      [880, 1520, 1180, 1820],
+      [2640, 1160, 2940, 1560],
     ];
-    herringOrigins.forEach(([x1, y1, x2, y2], idx) => {
+    ditchLines.forEach(([x1, y1, x2, y2], idx) => {
       this.ditches.push({
         id: `oja-sivu-${idx + 1}`,
         kind: 'OJA',
@@ -745,7 +783,7 @@ export class WorldMap {
       });
     });
 
-    // 8. Rasteroi ojat, polut ja tiet maastoruudukkoon
+    // 8. Rasteroi ojat, polut ja tiet
     this.rasterizeFeatures(this.ditches, 'OJA');
     this.rasterizeFeatures(this.paths, 'POLKU');
     this.rasterizeFeatures(
@@ -756,26 +794,42 @@ export class WorldMap {
       this.roads.filter((r) => r.kind === 'METSATIE'),
       'METSATIE'
     );
-    // Varmista, ettei mikään oja peitä itse Pöyrysjärven vesialuetta
-    this.stampPond(pondCenter.x, pondCenter.y, 102, 72, seed ^ 0x243f6a88);
+    this.stampPond(pondCenter.x, pondCenter.y, 104, 76, seed ^ 0x243f6a88);
 
-    // 9. Karttanimistö kuvan nimien ja korkeuslukujen mukaan
+    // 9. Kuvan mukainen tarkka karttanimistö ja korkeusluvut
     this.places.push(
-      { name: 'Pöyrysjärvi', kind: 'VESI', pos: { x: pondCenter.x + 15, y: pondCenter.y - 96 }, spotHeight: '61.4' },
-      { name: 'Pöyryssuo', kind: 'SUO', pos: { x: 1880, y: 1840 } },
-      { name: 'Sammalsuo', kind: 'SUO', pos: { x: 1640, y: 1180 } },
-      { name: 'Palomäki', kind: 'KANGAS', pos: { x: 840, y: 1120 }, spotHeight: '80.0' },
-      { name: 'Vehkomaa', kind: 'PELTO', pos: { x: 1840, y: 245 } },
-      { name: 'Koivusto', kind: 'PELTO', pos: { x: 2740, y: 1740 } }
+      { name: 'Vohlanmäki', kind: 'KANGAS', pos: { x: 320, y: 240 } },
+      { name: 'Hilsdal', kind: 'PELTO', pos: { x: 280, y: 1270 } },
+      { name: 'Hakalanmäki', kind: 'KANGAS', pos: { x: 365, y: 1745 } },
+      { name: 'Kuokkamaa', kind: 'PELTO', pos: { x: 1120, y: 455 } },
+      { name: 'Pyöräsuo', kind: 'SUO', pos: { x: 1520, y: 155 } },
+      { name: 'Vihtorinmäki', kind: 'KANGAS', pos: { x: 1560, y: 655 } },
+      { name: 'Palomäki', kind: 'KANGAS', pos: { x: 1380, y: 1020 }, spotHeight: '80.0', spotPos: { x: 1140, y: 1260 } },
+      { name: 'Lapiosuo', kind: 'SUO', pos: { x: 1680, y: 1520 } },
+      { name: 'Lapiosuonmäki', kind: 'KANGAS', pos: { x: 1840, y: 1180 } },
+      { name: 'Vehkomaa', kind: 'PELTO', pos: { x: 2180, y: 345 } },
+      { name: 'Mäyrämäki', kind: 'KANGAS', pos: { x: 2360, y: 780 } },
+      { name: 'Sorsamaa', kind: 'PELTO', pos: { x: 2630, y: 1020 } },
+      { name: 'Maijaniitty', kind: 'PELTO', pos: { x: 2850, y: 420 } },
+      { name: 'Sammalsuo', kind: 'SUO', pos: { x: 1960, y: 1840 } },
+      { name: 'Pöyryssuo', kind: 'SUO', pos: { x: 1900, y: 2220 } },
+      {
+        name: 'Pöyrysjärvi',
+        kind: 'VESI',
+        pos: { x: pondCenter.x + 150, y: pondCenter.y - 35 },
+        spotHeight: '61.4',
+        spotPos: { x: pondCenter.x + 120, y: pondCenter.y + 10 },
+      },
+      { name: 'Kesselsuo', kind: 'SUO', pos: { x: 1480, y: 2860 } }
     );
 
-    // 10. Suojaluolat, louhikot ja ladonaluset
+    // 10. Ketun ja pienpetojen luontaiset piilopaikat
     this.denSites.push(
-      { id: 'den-j1', kindFi: 'Louhikko', pos: this.clampToWorld({ x: 1310 + rng.range(-40, 40), y: 1130 + rng.range(-50, 50) }, 160) },
-      { id: 'den-j2', kindFi: 'Pesäluola', pos: this.clampToWorld({ x: 830 + rng.range(-60, 60), y: 1140 + rng.range(-60, 60) }, 160) },
-      { id: 'den-j3', kindFi: 'Ladon alus', pos: this.clampToWorld({ x: 1940 + rng.range(-50, 50), y: 340 + rng.range(-30, 30) }, 160) },
-      { id: 'den-j4', kindFi: 'Ladon alus', pos: this.clampToWorld({ x: 2540 + rng.range(-45, 45), y: 1690 + rng.range(-50, 50) }, 160) },
-      { id: 'den-j5', kindFi: 'Rumpu', pos: this.clampToWorld({ x: 1470 + rng.range(-25, 25), y: 560 + rng.range(-25, 25) }, 160) }
+      { id: 'den-j1', kindFi: 'Louhikko', pos: this.clampToWorld({ x: 1830 + rng.range(-40, 40), y: 1190 + rng.range(-50, 50) }, 160) },
+      { id: 'den-j2', kindFi: 'Pesäluola', pos: this.clampToWorld({ x: 1140 + rng.range(-60, 60), y: 1260 + rng.range(-60, 60) }, 160) },
+      { id: 'den-j3', kindFi: 'Ladon alus', pos: this.clampToWorld({ x: 2040 + rng.range(-50, 50), y: 440 + rng.range(-30, 30) }, 160) },
+      { id: 'den-j4', kindFi: 'Ladon alus', pos: this.clampToWorld({ x: 460 + rng.range(-45, 45), y: 1320 + rng.range(-50, 50) }, 160) },
+      { id: 'den-j5', kindFi: 'Rumpu', pos: this.clampToWorld({ x: 1860 + rng.range(-25, 25), y: 720 + rng.range(-25, 25) }, 160) }
     );
   }
 

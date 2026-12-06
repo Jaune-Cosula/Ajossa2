@@ -1271,13 +1271,24 @@ export class MapRenderer {
       ctx.fillText(label, sp.x, sp.y);
 
       if (place.spotHeight) {
-        const hY = place.kind === 'VESI' ? sp.y + 15 : sp.y + 14;
+        const spotSc = place.spotPos
+          ? worldToScreen(place.spotPos.x, place.spotPos.y)
+          : { x: sp.x, y: place.kind === 'VESI' ? sp.y + 15 : sp.y + 14 };
+        if (place.spotPos && place.kind !== 'VESI') {
+          ctx.fillStyle = '#1F2421';
+          ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(spotSc.x, spotSc.y + 9, 2.3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
         ctx.font = '600 10px "IBM Plex Mono", monospace';
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.90)';
         ctx.lineWidth = 3.0;
-        ctx.strokeText(place.spotHeight, sp.x, hY);
+        ctx.strokeText(place.spotHeight, spotSc.x, spotSc.y);
         ctx.fillStyle = place.kind === 'VESI' ? '#0A64B0' : '#1F2421';
-        ctx.fillText(place.spotHeight, sp.x, hY);
+        ctx.fillText(place.spotHeight, spotSc.x, spotSc.y);
       }
     }
 

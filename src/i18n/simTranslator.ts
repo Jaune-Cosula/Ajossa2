@@ -34,7 +34,7 @@ export const MAP_EN: Record<MapPresetId, { name: string; subtitle: string; descr
     name: 'Pöyrysjärvi',
     subtitle: 'Mires, ridges & bog pond',
     description:
-      'Palomäki forest ridges, the drained Sammalsuo and Pöyryssuo mires, the Pöyrysjärvi bog pond, and the Vehkomaa and Koivusto field edges.',
+      'Palomäki, Lapiosuonmäki, and Hakalanmäki ridges, drained Sammalsuo, Pöyryssuo, and Pyöräsuo mires, the Pöyrysjärvi pond, and the Vehkomaa and Kuokkamaa fields.',
   },
 };
 
