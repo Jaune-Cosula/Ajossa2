@@ -1,8 +1,13 @@
 import { CameraState } from '../render/mapRenderer';
+import {
+  CareerState,
+  CareerWeekAdvanceInfo,
+  sanitizeCareerState,
+} from './career';
 import { normalizeDogTraits } from './dogAi';
 import { EngineSnapshot } from './engine';
 import { KennelState } from './kennel';
-import { DogBreedId, DogTraits, HuntLogEntry, KennelDog, TimeSpeedOption } from './types';
+import { DogBreedId, DogTraits, HuntLogEntry, KennelDog, PlayStyle, TimeSpeedOption } from './types';
 
 export interface SavedSession {
   version: 1;
@@ -12,6 +17,10 @@ export interface SavedSession {
   rightTab: 'TUTKA' | 'KEHITYS';
   replayMode: boolean;
   showSummaryModal: boolean;
+  playStyle?: PlayStyle;
+  careerSeasonNumber?: number;
+  careerDateText?: string;
+  lastCareerAdvance?: CareerWeekAdvanceInfo | null;
   activeHuntDogId?: string;
   dayRecordedToKennel?: boolean;
   lastDayImprovements?: string[];
@@ -41,10 +50,17 @@ export interface SessionSaveFile {
   activeDog?: KennelDog;
 }
 
+export interface CareerSaveFile {
+  kind: 'ajossa-career-v1';
+  exportedAtMs: number;
+  career: CareerState;
+}
+
 export type ParsedSaveFile =
   | { kind: 'DOG'; dog: KennelDog }
   | { kind: 'KENNEL'; kennel: KennelState }
-  | { kind: 'SESSION'; session: SavedSession; activeDog?: KennelDog };
+  | { kind: 'SESSION'; session: SavedSession; activeDog?: KennelDog }
+  | { kind: 'CAREER'; career: CareerState };
 
 function slugifyFilePart(str: string): string {
   const normalized = str
@@ -106,6 +122,15 @@ export function exportSessionToFile(session: SavedSession, activeDog?: KennelDog
   };
   const dogSlug = slugifyFilePart(activeDog?.traits.name ?? session.engineSnapshot.dog.traits.name ?? 'jahti');
   downloadJsonFile(`ajossa-jahti-${dogSlug}-${getIsoDateStamp()}.json`, payload);
+}
+
+export function exportCareerToFile(career: CareerState): void {
+  const payload: CareerSaveFile = {
+    kind: 'ajossa-career-v1',
+    exportedAtMs: Date.now(),
+    career,
+  };
+  downloadJsonFile(`ajossa-ura-kausi${career.seasonNumber}-${getIsoDateStamp()}.json`, payload);
 }
 
 function clamp01(val: unknown, fallback: number): number {
@@ -223,6 +248,12 @@ export function parseSaveFileText(
         ? k.selectedDogId
         : dogs[0].id;
     return { kind: 'KENNEL', kennel: { dogs, selectedDogId } };
+  }
+
+  if (obj.kind === 'ajossa-career-v1' && obj.career && typeof obj.career === 'object') {
+    const career = sanitizeCareerState(obj.career);
+    if (!career) return { error: 'UNRECOGNIZED_FORMAT' };
+    return { kind: 'CAREER', career };
   }
 
   if (obj.kind === 'ajossa-session-v1' && obj.session && typeof obj.session === 'object') {

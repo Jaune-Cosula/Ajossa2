@@ -6,6 +6,7 @@ import {
   getWeatherNameFromFi,
   translateSimText,
 } from '../i18n/simTranslator';
+import { CareerWeekAdvanceInfo, formatCareerDateLoc } from '../sim/career';
 import { DaySummary } from '../sim/types';
 import { formatClockTime } from '../sim/weather';
 
@@ -16,6 +17,7 @@ interface DaySummaryModalProps {
   tooShortForProgression?: boolean;
   isTestScenario?: boolean;
   isUnofficial?: boolean;
+  careerAdvanceInfo?: CareerWeekAdvanceInfo | null;
   onInspectRoutes: () => void;
   onNewDay: () => void;
 }
@@ -27,6 +29,7 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
   tooShortForProgression = false,
   isTestScenario = false,
   isUnofficial = false,
+  careerAdvanceInfo = null,
   onInspectRoutes,
   onNewDay,
 }) => {
@@ -294,6 +297,24 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
               </p>
             )}
           </div>
+
+          {careerAdvanceInfo && !isTestScenario && (
+            <div
+              className={`mt-3 rounded-lg border px-3.5 py-2.5 text-xs font-medium ${
+                careerAdvanceInfo.seasonEnded
+                  ? 'border-[#D97706]/45 bg-[#FFFBEB] text-[#78350F]'
+                  : 'border-[#2F5233]/35 bg-[#EDF3EE] text-[#234127]'
+              }`}
+            >
+              {careerAdvanceInfo.seasonEnded
+                ? t.careerSeasonEndedNotice(
+                    careerAdvanceInfo.previousSeasonNumber,
+                    careerAdvanceInfo.newSeasonNumber,
+                    formatCareerDateLoc(careerAdvanceInfo.newDate, lang)
+                  )
+                : t.careerWeekAdvancedNotice(formatCareerDateLoc(careerAdvanceInfo.newDate, lang))}
+            </div>
+          )}
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-[#E3E7E1] bg-[#FAFBF9] px-6 py-4">

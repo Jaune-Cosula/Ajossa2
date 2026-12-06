@@ -474,9 +474,13 @@ export interface DaySummary {
   trialResult?: TrialResult;
 }
 
+export type PlayStyle = 'SINGLE' | 'CAREER';
+
 export interface HuntLogEntry {
   id: string;
   mode?: HuntMode;
+  careerSeason?: number;
+  careerDateText?: string;
   createdAtMs: number;
   dogId: string;
   dogName: string;

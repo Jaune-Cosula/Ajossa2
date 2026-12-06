@@ -41,6 +41,18 @@ import {
   translateSimText,
 } from './i18n/simTranslator';
 import { CameraState, MapRenderer } from './render/mapRenderer';
+import {
+  advanceCareerWeekAndRecordDay,
+  CareerState,
+  CareerWeekAdvanceInfo,
+  createInitialCareerState,
+  formatCareerDateFi,
+  formatCareerDateLoc,
+  loadCareerState,
+  loadInitialPlayStyle,
+  saveCareerState,
+  savePlayStyle,
+} from './sim/career';
 import { AudioCallbacks, DEFAULT_SIM_PARAMS, SimulationEngine } from './sim/engine';
 import { KennelState, loadKennel, recordHuntDayForKennelDog, saveKennel } from './sim/kennel';
 import {
@@ -56,6 +68,7 @@ import {
   KennelDog,
   MapPresetId,
   PassAssessment,
+  PlayStyle,
   ShotRecord,
   SimulationParams,
   TestScenarioId,
@@ -90,17 +103,20 @@ export default function App() {
   const [showStartModal, setShowStartModal] = useState(true);
   const [showKennelModal, setShowKennelModal] = useState(false);
   const [hasActiveHunt, setHasActiveHunt] = useState(false);
+  const [playStyle, setPlayStyle] = useState<PlayStyle>(() => loadInitialPlayStyle());
   const [seed, setSeed] = useState(194501);
   const [selectedMode, setSelectedMode] = useState<HuntMode>('METSASTYS');
   const [selectedMapId, setSelectedMapId] = useState<MapPresetId>('salokangas');
   const [selectedWeather, setSelectedWeather] = useState<WeatherPreset>(WEATHER_PRESETS[0]);
-  const [kennel, setKennel] = useState<KennelState>(() => loadKennel());
+  const [singleKennel, setSingleKennel] = useState<KennelState>(() => loadKennel());
+  const [career, setCareer] = useState<CareerState>(() => loadCareerState());
   const [params, setParams] = useState<SimulationParams>(() => ({
     ...DEFAULT_SIM_PARAMS,
     autoShoot: loadInitialAutoShoot(),
   }));
   const [dayImprovementsFi, setDayImprovementsFi] = useState<string[]>([]);
   const [dayTooShortForProgression, setDayTooShortForProgression] = useState(false);
+  const [lastCareerAdvance, setLastCareerAdvance] = useState<CareerWeekAdvanceInfo | null>(null);
   const [isTestScenario, setIsTestScenario] = useState(false);
   const [devModeUsedInHunt, setDevModeUsedInHunt] = useState(false);
 
@@ -140,14 +156,30 @@ export default function App() {
     pxPerMeter: 0.42,
   });
 
-  const kennelRef = useRef<KennelState>(kennel);
-  kennelRef.current = kennel;
-  const activeHuntDogIdRef = useRef<string>(kennel.selectedDogId);
+  const playStyleRef = useRef<PlayStyle>(playStyle);
+  playStyleRef.current = playStyle;
+  const singleKennelRef = useRef<KennelState>(singleKennel);
+  singleKennelRef.current = singleKennel;
+  const careerRef = useRef<CareerState>(career);
+  careerRef.current = career;
+
+  const activeHuntPlayStyleRef = useRef<PlayStyle>(playStyle);
+  const activeHuntCareerSeasonRef = useRef<number | undefined>(
+    playStyle === 'CAREER' ? career.seasonNumber : undefined
+  );
+  const activeHuntCareerDateTextRef = useRef<string | undefined>(
+    playStyle === 'CAREER' ? formatCareerDateFi(career.currentDate) : undefined
+  );
+  const activeHuntDogIdRef = useRef<string>(
+    playStyle === 'CAREER' ? career.kennel.selectedDogId : singleKennel.selectedDogId
+  );
   const hasRecordedDayRef = useRef<boolean>(false);
   const dayImprovementsRef = useRef<string[]>(dayImprovementsFi);
   dayImprovementsRef.current = dayImprovementsFi;
   const dayTooShortRef = useRef<boolean>(dayTooShortForProgression);
   dayTooShortRef.current = dayTooShortForProgression;
+  const lastCareerAdvanceRef = useRef<CareerWeekAdvanceInfo | null>(lastCareerAdvance);
+  lastCareerAdvanceRef.current = lastCareerAdvance;
   const isTestScenarioRef = useRef<boolean>(isTestScenario);
   isTestScenarioRef.current = isTestScenario;
   const devModeUsedInHuntRef = useRef<boolean>(devModeUsedInHunt);
@@ -204,11 +236,43 @@ export default function App() {
     };
   }, []);
 
-  const updateKennel = useCallback((next: KennelState) => {
-    setKennel(next);
-    kennelRef.current = next;
+  const updateSingleKennel = useCallback((next: KennelState) => {
+    setSingleKennel(next);
+    singleKennelRef.current = next;
     saveKennel(next);
   }, []);
+
+  const updateCareer = useCallback((next: CareerState) => {
+    setCareer(next);
+    careerRef.current = next;
+    saveCareerState(next);
+  }, []);
+
+  const updateActiveKennel = useCallback(
+    (next: KennelState) => {
+      if (playStyleRef.current === 'CAREER') {
+        const nextCareer: CareerState = { ...careerRef.current, kennel: next };
+        updateCareer(nextCareer);
+      } else {
+        updateSingleKennel(next);
+      }
+    },
+    [updateCareer, updateSingleKennel]
+  );
+
+  const handlePlayStyleChange = useCallback((next: PlayStyle) => {
+    setPlayStyle(next);
+    playStyleRef.current = next;
+    savePlayStyle(next);
+  }, []);
+
+  const handleImportCareer = useCallback(
+    (importedCareer: CareerState) => {
+      updateCareer(importedCareer);
+      handlePlayStyleChange('CAREER');
+    },
+    [handlePlayStyleChange, updateCareer]
+  );
 
   const finalizeHuntDayInKennel = useCallback(
     (eng: SimulationEngine) => {
@@ -220,10 +284,38 @@ export default function App() {
         setDayImprovementsFi([]);
         dayTooShortRef.current = false;
         setDayTooShortForProgression(false);
+        lastCareerAdvanceRef.current = null;
+        setLastCareerAdvance(null);
         return;
       }
 
-      const curKennel = kennelRef.current;
+      const isUnofficial = devModeUsedInHuntRef.current || devModeRef.current;
+      devModeUsedInHuntRef.current = isUnofficial;
+      setDevModeUsedInHunt(isUnofficial);
+
+      if (activeHuntPlayStyleRef.current === 'CAREER') {
+        const curCareer = careerRef.current;
+        const targetDog =
+          curCareer.kennel.dogs.find((d) => d.id === activeHuntDogIdRef.current) ??
+          curCareer.kennel.dogs.find((d) => d.id === eng.dog.traits.id || d.traits.name === eng.dog.traits.name);
+
+        const res = advanceCareerWeekAndRecordDay(
+          curCareer,
+          targetDog?.id,
+          eng.getDaySummary(),
+          { isUnofficial }
+        );
+        updateCareer(res.nextState);
+        dayImprovementsRef.current = res.improvementsFi;
+        setDayImprovementsFi(res.improvementsFi);
+        dayTooShortRef.current = res.tooShortForProgression;
+        setDayTooShortForProgression(res.tooShortForProgression);
+        lastCareerAdvanceRef.current = res.advanceInfo;
+        setLastCareerAdvance(res.advanceInfo);
+        return;
+      }
+
+      const curKennel = singleKennelRef.current;
       const targetDog =
         curKennel.dogs.find((d) => d.id === activeHuntDogIdRef.current) ??
         curKennel.dogs.find((d) => d.id === eng.dog.traits.id || d.traits.name === eng.dog.traits.name);
@@ -233,25 +325,25 @@ export default function App() {
         setDayImprovementsFi([]);
         dayTooShortRef.current = false;
         setDayTooShortForProgression(false);
+        lastCareerAdvanceRef.current = null;
+        setLastCareerAdvance(null);
         return;
       }
-
-      const isUnofficial = devModeUsedInHuntRef.current || devModeRef.current;
-      devModeUsedInHuntRef.current = isUnofficial;
-      setDevModeUsedInHunt(isUnofficial);
 
       const result = recordHuntDayForKennelDog(targetDog, eng.getDaySummary(), { isUnofficial });
       const nextKennel: KennelState = {
         ...curKennel,
         dogs: curKennel.dogs.map((d) => (d.id === targetDog.id ? result.updatedDog : d)),
       };
-      updateKennel(nextKennel);
+      updateSingleKennel(nextKennel);
       dayImprovementsRef.current = result.improvementsFi;
       setDayImprovementsFi(result.improvementsFi);
       dayTooShortRef.current = result.tooShortForProgression;
       setDayTooShortForProgression(result.tooShortForProgression);
+      lastCareerAdvanceRef.current = null;
+      setLastCareerAdvance(null);
     },
-    [updateKennel]
+    [updateCareer, updateSingleKennel]
   );
 
   const buildSavedSession = useCallback((engine: SimulationEngine): SavedSession => {
@@ -263,6 +355,10 @@ export default function App() {
       rightTab: rightTabRef.current,
       replayMode: replayModeRef.current,
       showSummaryModal: showSummaryRef.current,
+      playStyle: activeHuntPlayStyleRef.current,
+      careerSeasonNumber: activeHuntCareerSeasonRef.current,
+      careerDateText: activeHuntCareerDateTextRef.current,
+      lastCareerAdvance: lastCareerAdvanceRef.current,
       activeHuntDogId: activeHuntDogIdRef.current,
       dayRecordedToKennel: hasRecordedDayRef.current,
       lastDayImprovements: dayImprovementsRef.current,
@@ -327,12 +423,23 @@ export default function App() {
       setShowSummaryModal(restoredSummary);
       showSummaryRef.current = restoredSummary;
 
+      const restoredStyle: PlayStyle = parsed.playStyle === 'CAREER' ? 'CAREER' : 'SINGLE';
+      activeHuntPlayStyleRef.current = restoredStyle;
+      activeHuntCareerSeasonRef.current = parsed.careerSeasonNumber;
+      activeHuntCareerDateTextRef.current = parsed.careerDateText;
+      handlePlayStyleChange(restoredStyle);
+
+      const targetKennel = restoredStyle === 'CAREER' ? careerRef.current.kennel : singleKennelRef.current;
       const restoredDogId =
-        parsed.activeHuntDogId ?? eng.dog.traits.id ?? kennelRef.current.selectedDogId;
+        parsed.activeHuntDogId ?? eng.dog.traits.id ?? targetKennel.selectedDogId;
       activeHuntDogIdRef.current = restoredDogId;
       if (activeDog) {
-        const merged = mergeImportedDogs(kennelRef.current, [activeDog], activeDog.id);
-        updateKennel(merged.nextKennel);
+        const merged = mergeImportedDogs(targetKennel, [activeDog], activeDog.id);
+        if (restoredStyle === 'CAREER') {
+          updateCareer({ ...careerRef.current, kennel: merged.nextKennel });
+        } else {
+          updateSingleKennel(merged.nextKennel);
+        }
         activeHuntDogIdRef.current = activeDog.id;
       }
       hasRecordedDayRef.current = Boolean(parsed.dayRecordedToKennel);
@@ -344,6 +451,9 @@ export default function App() {
       const restoredShort = Boolean(parsed.lastDayTooShort);
       dayTooShortRef.current = restoredShort;
       setDayTooShortForProgression(restoredShort);
+      const restoredAdv = parsed.lastCareerAdvance ?? null;
+      lastCareerAdvanceRef.current = restoredAdv;
+      setLastCareerAdvance(restoredAdv);
       const restoredScenario = Boolean(parsed.isTestScenario);
       isTestScenarioRef.current = restoredScenario;
       setIsTestScenario(restoredScenario);
@@ -365,13 +475,15 @@ export default function App() {
         // Sivuuta tallennusvirhe
       }
     },
-    [buildAudioCallbacks, updateKennel]
+    [buildAudioCallbacks, handlePlayStyleChange, updateCareer, updateSingleKennel]
   );
 
   const handleExportHuntFile = useCallback(() => {
     const engine = engineRef.current;
     if (!engine) return;
-    const activeDog = kennelRef.current.dogs.find(
+    const huntKennel =
+      activeHuntPlayStyleRef.current === 'CAREER' ? careerRef.current.kennel : singleKennelRef.current;
+    const activeDog = huntKennel.dogs.find(
       (d) => d.id === activeHuntDogIdRef.current || d.id === engine.dog.traits.id
     );
     const payload = buildSavedSession(engine);
@@ -388,22 +500,36 @@ export default function App() {
           return;
         }
         if (parsed.kind === 'DOG') {
-          const res = mergeImportedDogs(kennelRef.current, [parsed.dog], parsed.dog.id);
-          updateKennel(res.nextKennel);
+          const baseKennel =
+            playStyleRef.current === 'CAREER' ? careerRef.current.kennel : singleKennelRef.current;
+          const res = mergeImportedDogs(baseKennel, [parsed.dog], parsed.dog.id);
+          updateActiveKennel(res.nextKennel);
           setImportFeedback({
             ok: true,
             text: t.importedDogNotice(parsed.dog.traits.name, parsed.dog.huntsCount, res.updatedCount > 0),
           });
         } else if (parsed.kind === 'KENNEL') {
+          const baseKennel =
+            playStyleRef.current === 'CAREER' ? careerRef.current.kennel : singleKennelRef.current;
           const res = mergeImportedDogs(
-            kennelRef.current,
+            baseKennel,
             parsed.kennel.dogs,
             parsed.kennel.selectedDogId
           );
-          updateKennel(res.nextKennel);
+          updateActiveKennel(res.nextKennel);
           setImportFeedback({
             ok: true,
             text: t.importedKennelNotice(res.addedCount, res.updatedCount),
+          });
+        } else if (parsed.kind === 'CAREER') {
+          handleImportCareer(parsed.career);
+          setImportFeedback({
+            ok: true,
+            text: t.importedCareerNotice(
+              parsed.career.seasonNumber,
+              formatCareerDateLoc(parsed.career.currentDate, lang),
+              parsed.career.kennel.dogs.length
+            ),
           });
         } else if (parsed.kind === 'SESSION') {
           restoreSavedSession(parsed.session, parsed.activeDog);
@@ -419,7 +545,7 @@ export default function App() {
         setImportFeedback({ ok: false, text: t.importInvalidFileError });
       }
     },
-    [restoreSavedSession, t, updateKennel]
+    [handleImportCareer, lang, restoreSavedSession, t, updateActiveKennel]
   );
 
   const createNewEngine = useCallback(
@@ -500,11 +626,16 @@ export default function App() {
     }
 
     if (!restored) {
+      const initKennel =
+        playStyleRef.current === 'CAREER' ? careerRef.current.kennel : singleKennelRef.current;
       const initialDog =
-        kennelRef.current.dogs.find((d) => d.id === kennelRef.current.selectedDogId) ??
-        kennelRef.current.dogs[0];
+        initKennel.dogs.find((d) => d.id === initKennel.selectedDogId) ?? initKennel.dogs[0];
       activeHuntDogIdRef.current = initialDog.id;
-      createNewEngine(seed, selectedWeather, params, initialDog.traits, selectedMapId);
+      const initSeed =
+        playStyleRef.current === 'CAREER' ? careerRef.current.currentWeekSeed : seed;
+      const initWeather =
+        playStyleRef.current === 'CAREER' ? careerRef.current.currentWeekWeather : selectedWeather;
+      createNewEngine(initSeed, initWeather, params, initialDog.traits, selectedMapId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -748,9 +879,15 @@ export default function App() {
 
   const handleStartGame = () => {
     soundRef.current?.init();
-    const curKennel = kennelRef.current;
+    const isCareer = playStyleRef.current === 'CAREER';
+    const curCareer = careerRef.current;
+    const curKennel = isCareer ? curCareer.kennel : singleKennelRef.current;
     const selectedKennelDog =
       curKennel.dogs.find((d) => d.id === curKennel.selectedDogId) ?? curKennel.dogs[0];
+
+    activeHuntPlayStyleRef.current = playStyleRef.current;
+    activeHuntCareerSeasonRef.current = isCareer ? curCareer.seasonNumber : undefined;
+    activeHuntCareerDateTextRef.current = isCareer ? formatCareerDateFi(curCareer.currentDate) : undefined;
     activeHuntDogIdRef.current = selectedKennelDog.id;
     hasRecordedDayRef.current = false;
     isTestScenarioRef.current = false;
@@ -759,13 +896,18 @@ export default function App() {
     setDayImprovementsFi([]);
     dayTooShortRef.current = false;
     setDayTooShortForProgression(false);
+    lastCareerAdvanceRef.current = null;
+    setLastCareerAdvance(null);
     const devAtStart = devModeRef.current;
     devModeUsedInHuntRef.current = devAtStart;
     setDevModeUsedInHunt(devAtStart);
 
+    const launchSeed = isCareer ? curCareer.currentWeekSeed : seed;
+    const launchWeather = isCareer ? curCareer.currentWeekWeather : selectedWeather;
+
     createNewEngine(
-      seed,
-      selectedWeather,
+      launchSeed,
+      launchWeather,
       params,
       selectedKennelDog.traits,
       selectedMapId,
@@ -898,10 +1040,24 @@ export default function App() {
       {/* Ylätunniste: Rauhallinen 3-vyöhykkeinen hallintapalkki */}
       <header className="flex h-14 shrink-0 items-center justify-between gap-6 border-b border-[#D4D9D2] bg-[#FAFBF9] px-5">
         {/* Vyöhyke 1: Nimi + olosuhdetieto */}
-        <div className="flex items-baseline gap-4 min-w-0">
+        <div className="flex items-baseline gap-3 min-w-0">
           <span className="font-display text-lg font-bold tracking-tight text-[#1A201C] whitespace-nowrap shrink-0">
             Ajossa
           </span>
+          {activeHuntPlayStyleRef.current === 'CAREER' && activeHuntCareerDateTextRef.current && (
+            <span className="hidden sm:inline-block rounded-md border border-[#2F5233]/30 bg-[#EDF3EE] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#2F5233] whitespace-nowrap shrink-0">
+              {(() => {
+                const parts = activeHuntCareerDateTextRef.current!.split('.').map(Number);
+                const dateFmt =
+                  parts.length === 3 && parts.every(Number.isFinite)
+                    ? formatCareerDateLoc({ day: parts[0], month: parts[1], year: parts[2] }, lang)
+                    : activeHuntCareerDateTextRef.current!;
+                return lang === 'en'
+                  ? `S${activeHuntCareerSeasonRef.current ?? career.seasonNumber} · ${dateFmt}`
+                  : `Kausi ${activeHuntCareerSeasonRef.current ?? career.seasonNumber} · ${dateFmt}`;
+              })()}
+            </span>
+          )}
           {engine && (
             <span className="hidden lg:inline-block truncate text-xs text-[#5A655E]">
               {t.headerConditions(
@@ -1742,6 +1898,17 @@ export default function App() {
 
       {showStartModal && (
         <StartModal
+          playStyle={playStyle}
+          onPlayStyleChange={handlePlayStyleChange}
+          career={career}
+          onResetCareer={() => {
+            const fresh = createInitialCareerState();
+            updateCareer(fresh);
+          }}
+          onDismissSeasonEnd={() => {
+            updateCareer({ ...careerRef.current, pendingSeasonEnd: null });
+          }}
+          onImportCareer={handleImportCareer}
           seed={seed}
           onSeedChange={setSeed}
           selectedMode={selectedMode}
@@ -1750,8 +1917,8 @@ export default function App() {
           onMapChange={setSelectedMapId}
           selectedWeatherId={selectedWeather.id}
           onWeatherChange={setSelectedWeather}
-          kennel={kennel}
-          onUpdateKennel={updateKennel}
+          kennel={playStyle === 'CAREER' ? career.kennel : singleKennel}
+          onUpdateKennel={updateActiveKennel}
           autoShoot={Boolean(params.autoShoot)}
           onAutoShootChange={(val) => handleUpdateParams({ ...params, autoShoot: val })}
           onImportFile={handleImportFile}
@@ -1764,9 +1931,12 @@ export default function App() {
 
       {showKennelModal && (
         <KennelModal
-          kennel={kennel}
-          onUpdateKennel={updateKennel}
+          kennel={playStyle === 'CAREER' ? career.kennel : singleKennel}
+          onUpdateKennel={updateActiveKennel}
           onImportSession={restoreSavedSession}
+          onImportCareer={handleImportCareer}
+          isCareerMode={playStyle === 'CAREER'}
+          careerState={career}
           onClose={() => setShowKennelModal(false)}
         />
       )}
@@ -1779,6 +1949,7 @@ export default function App() {
           tooShortForProgression={dayTooShortForProgression}
           isTestScenario={isTestScenario}
           isUnofficial={devModeUsedInHunt}
+          careerAdvanceInfo={lastCareerAdvance}
           onInspectRoutes={() => {
             setShowSummaryModal(false);
             setReplayMode(true);

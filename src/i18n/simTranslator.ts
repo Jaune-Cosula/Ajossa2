@@ -59,6 +59,38 @@ export const WEATHER_EN: Record<string, { name: string; description: string }> =
     name: 'Windy November',
     description: 'Cold +1 °C and a brisk 7 m/s wind. Scent drifts crosswind and barking carries poorly into a headwind.',
   },
+  career_aug_warm: {
+    name: 'Warm late-summer morning',
+    description: 'Dewy morning in green terrain. Rising midday warmth fades scent somewhat faster.',
+  },
+  career_sep_crisp: {
+    name: 'Crisp autumn morning',
+    description: 'Damp moss and calm autumn air. Ideal scenting conditions for night trails and driving.',
+  },
+  career_oct_rain: {
+    name: 'Rainy autumn day',
+    description: 'Gray rainy weather and gusty wind. Rain washes overnight trails away rapidly.',
+  },
+  career_nov_wind: {
+    name: 'Windy late autumn',
+    description: 'Chilly air and brisk crosswind. Scent drifts sideways and barking carries poorly upwind.',
+  },
+  career_first_snow: {
+    name: 'First snow & light frost',
+    description: 'Fresh thin snow cover and light frost. Tracks stand out clearly and scent holds steady.',
+  },
+  career_winter_crisp: {
+    name: 'Clear winter morning',
+    description: 'Crisp wintry frost and steady snow cover. Deeper snow tests the hound’s stamina.',
+  },
+  career_winter_frost: {
+    name: 'Bitter frost morning',
+    description: 'Dry freezing air and wintry snowpack. Dry frost makes scent work demanding.',
+  },
+  career_late_winter: {
+    name: 'Late-winter crusted snow',
+    description: 'Lengthening February daylight and deep snow. Mountain hares stick tightly to packed trails.',
+  },
 };
 
 export const TERRAIN_EN: Record<TerrainType, string> = {
@@ -585,6 +617,11 @@ function translateWeatherNameInText(nameFi: string): string {
     'Sateinen lokakuu': WEATHER_EN.sateinen_lokakuu.name,
     'Kireä pakkasaamu': WEATHER_EN.kirea_pakkanen.name,
     'Tuulinen marraskuu': WEATHER_EN.tuulinen_marraskuu.name,
+    'Lämmin loppukesän aamu': WEATHER_EN.career_aug_warm.name,
+    'Sateinen syyspäivä': WEATHER_EN.career_oct_rain.name,
+    'Tuulinen loppusyksy': WEATHER_EN.career_nov_wind.name,
+    'Poutainen talviaamu': WEATHER_EN.career_winter_crisp.name,
+    'Kevättalven hankikeli': WEATHER_EN.career_late_winter.name,
   };
   return map[nameFi] ?? nameFi;
 }

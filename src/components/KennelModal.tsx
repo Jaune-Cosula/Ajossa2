@@ -11,6 +11,11 @@ import {
   Language,
   translateSimText,
 } from '../i18n/simTranslator';
+import {
+  CareerState,
+  formatCareerDateLoc,
+  getSeasonLabel,
+} from '../sim/career';
 import { DOG_PRESETS } from '../sim/dogAi';
 import {
   createKennelDogFromTraits,
@@ -18,6 +23,7 @@ import {
   KennelState,
 } from '../sim/kennel';
 import {
+  exportCareerToFile,
   exportDogToFile,
   exportKennelToFile,
   mergeImportedDogs,
@@ -32,10 +38,21 @@ interface KennelBoardProps {
   onUpdateKennel: (next: KennelState) => void;
   onSelectForHunt?: (dogId: string) => void;
   onImportSession?: (session: SavedSession, activeDog?: KennelDog) => void;
+  onImportCareer?: (career: CareerState) => void;
+  isCareerMode?: boolean;
+  careerState?: CareerState;
   allowSelection?: boolean;
 }
 
-function formatDateLoc(ms: number, lang: Language): string {
+function formatDateLoc(ms: number, lang: Language, careerDateText?: string, careerSeason?: number): string {
+  if (careerDateText) {
+    const parts = careerDateText.split('.').map((n) => Number(n));
+    if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
+      const formatted = formatCareerDateLoc({ day: parts[0], month: parts[1], year: parts[2] }, lang);
+      return careerSeason ? (lang === 'en' ? `S${careerSeason} · ${formatted}` : `Kausi ${careerSeason} · ${formatted}`) : formatted;
+    }
+    return careerDateText;
+  }
   try {
     return new Date(ms).toLocaleDateString(lang === 'en' ? 'en-US' : 'fi-FI', {
       day: 'numeric',
@@ -52,6 +69,9 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
   onUpdateKennel,
   onSelectForHunt,
   onImportSession,
+  onImportCareer,
+  isCareerMode = false,
+  careerState,
   allowSelection = true,
 }) => {
   const { lang, t } = useI18n();
@@ -133,6 +153,21 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
         } else {
           setFileFeedback({ ok: false, text: t.importInvalidFileError });
         }
+      } else if (parsed.kind === 'CAREER') {
+        if (onImportCareer) {
+          onImportCareer(parsed.career);
+          setInspectedId(parsed.career.kennel.selectedDogId);
+          setFileFeedback({
+            ok: true,
+            text: t.importedCareerNotice(
+              parsed.career.seasonNumber,
+              formatCareerDateLoc(parsed.career.currentDate, lang),
+              parsed.career.kennel.dogs.length
+            ),
+          });
+        } else {
+          setFileFeedback({ ok: false, text: t.importInvalidFileError });
+        }
       }
     } catch {
       setFileFeedback({ ok: false, text: t.importInvalidFileError });
@@ -146,6 +181,16 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
     <div className="grid gap-5 md:grid-cols-[270px_1fr]">
       {/* Vasen sarake: Koiratarhan koirat ja rekrytointi */}
       <div className="space-y-4">
+        {isCareerMode && careerState && (
+          <div className="rounded-lg border border-[#2F5233]/35 bg-[#EDF3EE] px-3 py-2 text-xs text-[#234127]">
+            <div className="font-semibold">
+              {t.careerSeasonHeader(careerState.seasonNumber, getSeasonLabel(careerState.seasonStartYear))}
+            </div>
+            <div className="mt-0.5 text-[11px] text-[#355439]">
+              {formatCareerDateLoc(careerState.currentDate, lang)} · {t.kennelModalSubtitleCareer}
+            </div>
+          </div>
+        )}
         <div>
           <div className="text-xs font-semibold text-[#3C463F]">{t.myKennelCount(kennel.dogs.length)}</div>
           <div className="mt-2 space-y-1.5">
@@ -269,6 +314,16 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
               <Download className="h-3.5 w-3.5 text-[#5A655E]" />
               <span>{t.exportKennelFileBtn}</span>
             </button>
+            {isCareerMode && careerState && (
+              <button
+                type="button"
+                onClick={() => exportCareerToFile(careerState)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-md border border-[#2F5233]/30 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#234127] transition-colors hover:bg-[#EDF3EE] whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5 text-[#2F5233]" />
+                <span>{t.careerExportBtn}</span>
+              </button>
+            )}
           </div>
           {fileFeedback && (
             <div
@@ -369,7 +424,8 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-semibold text-[#1A201C]">
-                        {formatDateLoc(entry.createdAtMs, lang)} · {entry.mapNameFi ? `${entry.mapNameFi} · ` : ''}
+                        {formatDateLoc(entry.createdAtMs, lang, entry.careerDateText, entry.careerSeason)} ·{' '}
+                        {entry.mapNameFi ? `${entry.mapNameFi} · ` : ''}
                         {getWeatherNameFromFi(entry.weatherNameFi, lang)}
                       </span>
                       {entry.mode === 'AJOKOE' && (
@@ -434,6 +490,9 @@ interface KennelModalProps {
   kennel: KennelState;
   onUpdateKennel: (next: KennelState) => void;
   onImportSession?: (session: SavedSession, activeDog?: KennelDog) => void;
+  onImportCareer?: (career: CareerState) => void;
+  isCareerMode?: boolean;
+  careerState?: CareerState;
   onClose: () => void;
 }
 
@@ -441,6 +500,9 @@ export const KennelModal: React.FC<KennelModalProps> = ({
   kennel,
   onUpdateKennel,
   onImportSession,
+  onImportCareer,
+  isCareerMode = false,
+  careerState,
   onClose,
 }) => {
   const { t } = useI18n();
@@ -450,10 +512,10 @@ export const KennelModal: React.FC<KennelModalProps> = ({
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#E3E7E1] px-5 py-3.5 sm:px-6">
           <div>
             <h2 className="font-display text-lg font-bold text-[#1A201C]">
-              {t.kennelModalTitle}
+              {isCareerMode ? t.kennelModalTitleCareer : t.kennelModalTitle}
             </h2>
             <p className="text-xs text-[#5A655E]">
-              {t.kennelModalSubtitle}
+              {isCareerMode ? t.kennelModalSubtitleCareer : t.kennelModalSubtitle}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -474,6 +536,9 @@ export const KennelModal: React.FC<KennelModalProps> = ({
             kennel={kennel}
             onUpdateKennel={onUpdateKennel}
             onImportSession={onImportSession}
+            onImportCareer={onImportCareer}
+            isCareerMode={isCareerMode}
+            careerState={careerState}
             allowSelection={false}
           />
         </div>

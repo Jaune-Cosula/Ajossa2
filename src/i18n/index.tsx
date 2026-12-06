@@ -68,7 +68,34 @@ interface TranslationDict {
   importedDogNotice: (dogName: string, hunts: number, updated: boolean) => string;
   importedKennelNotice: (added: number, updated: number) => string;
   importedSessionNotice: (dogName: string, clock: string) => string;
+  importedCareerNotice: (season: number, dateStr: string, dogsCount: number) => string;
   importInvalidFileError: string;
+
+  // Career Mode (Uramoodi)
+  playStyleLabel: string;
+  playStyleSingle: string;
+  playStyleCareer: string;
+  careerSeasonHeader: (season: number, seasonLabel: string) => string;
+  careerWeekLabel: (week: number, totalWeeks: number) => string;
+  careerSeasonWindowHint: string;
+  careerAugustTrainingHint: string;
+  careerWeekForecastTitle: string;
+  careerDaylightRange: (sunrise: string, sunset: string) => string;
+  careerSeasonStatsLine: (hunts: number, trials: number, harvests: number, ajok1: number) => string;
+  careerPastSeasonsTitle: (n: number) => string;
+  careerPastSeasonRow: (season: number, seasonLabel: string, hunts: number, trials: number, ajok1: number, harvests: number) => string;
+  careerExportBtn: string;
+  careerResetBtn: string;
+  careerResetConfirmBtn: string;
+  careerResetCancelBtn: string;
+  careerSeasonEndTitle: (season: number, seasonLabel: string) => string;
+  careerSeasonEndDesc: (nextSeason: number, nextDateStr: string, dogsCount: number) => string;
+  careerContinueNewSeasonBtn: (nextSeason: number) => string;
+  careerWeekAdvancedNotice: (nextDateStr: string) => string;
+  careerSeasonEndedNotice: (endedSeason: number, nextSeason: number, nextDateStr: string) => string;
+  careerKennelBadge: (season: number, dateStr: string) => string;
+  kennelModalTitleCareer: string;
+  kennelModalSubtitleCareer: string;
 
   // Top Header & Controls
   headerConditions: (
@@ -341,7 +368,39 @@ const FI_DICT: TranslationDict = {
     `Tarha ladattu tiedostosta (${added} uutta, ${updated} päivitettyä koiraa).`,
   importedSessionNotice: (dogName, clock) =>
     `Jahti ladattu (${dogName}, klo ${clock}).`,
+  importedCareerNotice: (season, dateStr, dogsCount) =>
+    `Uramoodi ladattu (Kausi ${season}, ${dateStr}, ${dogsCount} koiraa).`,
   importInvalidFileError: 'Tiedostoa ei tunnistettu Ajossa-tallennustiedostoksi.',
+
+  playStyleLabel: 'Pelimuoto',
+  playStyleSingle: 'Yksittäinen jahti',
+  playStyleCareer: 'Uramoodi',
+  careerSeasonHeader: (season, seasonLabel) => `Kausi ${season} (${seasonLabel})`,
+  careerWeekLabel: (week, totalWeeks) => `Viikko ${week} / ${totalWeeks}`,
+  careerSeasonWindowHint: 'Kausi 20.8.–helmikuun loppu · +1 viikko / päivä · koirat +1 v / kausi',
+  careerAugustTrainingHint: '20.8.–31.8. koulutus- ja koekauden avaus (myös metsästyspäivä sallittu).',
+  careerWeekForecastTitle: 'Tämän viikon sää ja valoisuus',
+  careerDaylightRange: (sunrise, sunset) => `Valoisaa ${sunrise}–${sunset}`,
+  careerSeasonStatsLine: (hunts, trials, harvests, ajok1) =>
+    `Kaudella: ${hunts} jahtia · ${trials} koetta (${ajok1} AJOK-1) · ${harvests} saalista`,
+  careerPastSeasonsTitle: (n) => `Aiemmat kaudet (${n})`,
+  careerPastSeasonRow: (season, seasonLabel, hunts, trials, ajok1, harvests) =>
+    `Kausi ${season} (${seasonLabel}): ${hunts} jahtia, ${trials} koetta (${ajok1} AJOK-1), ${harvests} saalista`,
+  careerExportBtn: 'Tallenna ura',
+  careerResetBtn: 'Aloita uusi ura',
+  careerResetConfirmBtn: 'Vahvista uusi ura',
+  careerResetCancelBtn: 'Peruuta',
+  careerSeasonEndTitle: (season, seasonLabel) => `Kausi ${season} (${seasonLabel}) päättyi!`,
+  careerSeasonEndDesc: (nextSeason, nextDateStr, dogsCount) =>
+    `Helmikuu tuli täyteen. Kaikki uratarhan ${dogsCount} koiraa vanhenivat vuodella, ja kausi ${nextSeason} alkaa ${nextDateStr}.`,
+  careerContinueNewSeasonBtn: (nextSeason) => `Aloita kausi ${nextSeason} (20.8.)`,
+  careerWeekAdvancedNotice: (nextDateStr) =>
+    `Uramoodi eteni viikon eteenpäin → Seuraava päivä: ${nextDateStr}.`,
+  careerSeasonEndedNotice: (endedSeason, nextSeason, nextDateStr) =>
+    `Kausi ${endedSeason} päättyi helmikuun loppuun! Koirat vanhenivat vuodella ja kausi ${nextSeason} alkaa ${nextDateStr}.`,
+  careerKennelBadge: (season, dateStr) => `Uramoodi · Kausi ${season} · ${dateStr}`,
+  kennelModalTitleCareer: 'Uratarha ja jahtipäiväkirjat',
+  kennelModalSubtitleCareer: 'Uramoodin oma tarha: koirat ikääntyvät vuodella jokaisen kauden vaihtuessa.',
 
   headerConditions: (mapName, weatherName, tempStr, windDir, windSpeed, daylight) =>
     `${mapName} · ${weatherName} · ${tempStr} °C · Tuuli ${windDir.toLowerCase()} ${windSpeed} m/s · Valoisaa ${daylight}`,
@@ -611,7 +670,39 @@ const EN_DICT: TranslationDict = {
     `Kennel loaded from file (${added} added, ${updated} updated).`,
   importedSessionNotice: (dogName, clock) =>
     `Hunt loaded (${dogName}, ${clock}).`,
+  importedCareerNotice: (season, dateStr, dogsCount) =>
+    `Career loaded (Season ${season}, ${dateStr}, ${dogsCount} hounds).`,
   importInvalidFileError: 'File could not be recognized as an Ajossa save file.',
+
+  playStyleLabel: 'Game Mode',
+  playStyleSingle: 'Single Hunt',
+  playStyleCareer: 'Career Mode',
+  careerSeasonHeader: (season, seasonLabel) => `Season ${season} (${seasonLabel})`,
+  careerWeekLabel: (week, totalWeeks) => `Week ${week} / ${totalWeeks}`,
+  careerSeasonWindowHint: 'Season Aug 20 – end of Feb · +1 week / day · hounds +1 yr / season',
+  careerAugustTrainingHint: 'Aug 20–31 early training & trial window (both hunting days & trials allowed).',
+  careerWeekForecastTitle: 'This Week’s Weather & Daylight',
+  careerDaylightRange: (sunrise, sunset) => `Daylight ${sunrise}–${sunset}`,
+  careerSeasonStatsLine: (hunts, trials, harvests, ajok1) =>
+    `This season: ${hunts} hunts · ${trials} trials (${ajok1} AJOK-1) · ${harvests} bagged`,
+  careerPastSeasonsTitle: (n) => `Past Seasons (${n})`,
+  careerPastSeasonRow: (season, seasonLabel, hunts, trials, ajok1, harvests) =>
+    `Season ${season} (${seasonLabel}): ${hunts} hunts, ${trials} trials (${ajok1} AJOK-1), ${harvests} bagged`,
+  careerExportBtn: 'Save Career',
+  careerResetBtn: 'New Career',
+  careerResetConfirmBtn: 'Confirm Reset',
+  careerResetCancelBtn: 'Cancel',
+  careerSeasonEndTitle: (season, seasonLabel) => `Season ${season} (${seasonLabel}) Complete!`,
+  careerSeasonEndDesc: (nextSeason, nextDateStr, dogsCount) =>
+    `February has ended. All ${dogsCount} hounds in your career kennel have aged by 1 year, and Season ${nextSeason} begins on ${nextDateStr}.`,
+  careerContinueNewSeasonBtn: (nextSeason) => `Start Season ${nextSeason} (Aug 20)`,
+  careerWeekAdvancedNotice: (nextDateStr) =>
+    `Career calendar advanced 1 week → Next date: ${nextDateStr}.`,
+  careerSeasonEndedNotice: (endedSeason, nextSeason, nextDateStr) =>
+    `Season ${endedSeason} ended at the close of February! Hounds aged +1 year and Season ${nextSeason} begins ${nextDateStr}.`,
+  careerKennelBadge: (season, dateStr) => `Career · Season ${season} · ${dateStr}`,
+  kennelModalTitleCareer: 'Career Kennel & Hunt Diaries',
+  kennelModalSubtitleCareer: 'Dedicated Career kennel: hounds age by 1 year at the end of every season.',
 
   headerConditions: (mapName, weatherName, tempStr, windDir, windSpeed, daylight) =>
     `${mapName} · ${weatherName} · ${tempStr} °C · Wind ${windDir.toLowerCase()} ${windSpeed} m/s · Daylight ${daylight}`,
