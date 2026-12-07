@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { BookOpen, Calendar, Download, Map as MapIcon, RotateCcw, Upload } from 'lucide-react';
+import { BookOpen, Calendar, Download, HelpCircle, Map as MapIcon, RotateCcw, Upload } from 'lucide-react';
 import { LanguageSwitcher, useI18n } from '../i18n';
 import {
   getDogBreedLoc,
@@ -48,6 +48,7 @@ interface StartModalProps {
   importFeedback?: { ok: boolean; text: string } | null;
   onStart: () => void;
   onResume?: () => void;
+  onOpenGuide?: () => void;
 }
 
 function formatMinuteClock(totalMin: number): string {
@@ -80,6 +81,7 @@ export const StartModal: React.FC<StartModalProps> = ({
   importFeedback,
   onStart,
   onResume,
+  onOpenGuide,
 }) => {
   const { lang, t } = useI18n();
   const [tab, setTab] = useState<'LAHTO' | 'TARHA'>('LAHTO');
@@ -120,6 +122,17 @@ export const StartModal: React.FC<StartModalProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {onOpenGuide && (
+                <button
+                  type="button"
+                  onClick={onOpenGuide}
+                  title={t.guideBtnTitle}
+                  className="flex items-center gap-1.5 rounded-lg border border-[#D4D9D2] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#28312B] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap"
+                >
+                  <HelpCircle className="h-3.5 w-3.5 text-[#2F5233]" />
+                  <span>{t.guideBtn}</span>
+                </button>
+              )}
               <LanguageSwitcher />
               <div className="flex rounded-lg border border-[#D4D9D2] bg-[#EFF2ED] p-0.5 text-xs font-semibold">
                 <button

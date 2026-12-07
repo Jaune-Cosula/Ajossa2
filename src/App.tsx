@@ -6,6 +6,7 @@ import {
   Download,
   Eye,
   Footprints,
+  HelpCircle,
   MapPin,
   Minus,
   Pause,
@@ -23,6 +24,7 @@ import { BarkTimeline } from './components/BarkTimeline';
 import { DaySummaryModal } from './components/DaySummaryModal';
 import { DeveloperPanel } from './components/DeveloperPanel';
 import { EncounterOverlay } from './components/EncounterOverlay';
+import { GuideModal } from './components/GuideModal';
 import { KennelModal } from './components/KennelModal';
 import { StartModal } from './components/StartModal';
 import { LanguageSwitcher, useI18n } from './i18n';
@@ -102,6 +104,7 @@ export default function App() {
   // Aloitus- ja istuntotilat
   const [showStartModal, setShowStartModal] = useState(true);
   const [showKennelModal, setShowKennelModal] = useState(false);
+  const [showGuideModal, setShowGuideModal] = useState(false);
   const [hasActiveHunt, setHasActiveHunt] = useState(false);
   const [playStyle, setPlayStyle] = useState<PlayStyle>(() => loadInitialPlayStyle());
   const [seed, setSeed] = useState(194501);
@@ -1119,6 +1122,16 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => setShowGuideModal(true)}
+            title={t.guideBtnTitle}
+            className="flex items-center gap-1.5 rounded-lg border border-[#D4D9D2] bg-white px-2.5 py-1.5 text-xs font-medium text-[#28312B] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap shrink-0"
+          >
+            <HelpCircle className="h-3.5 w-3.5 text-[#2F5233]" />
+            <span className="hidden md:inline">{t.guideBtn}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowKennelModal(true)}
             title={t.kennelDiaryHeaderTitle}
             className="flex items-center gap-1.5 rounded-lg border border-[#D4D9D2] bg-white px-3 py-1.5 text-xs font-medium text-[#28312B] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap shrink-0"
@@ -1926,6 +1939,7 @@ export default function App() {
           importFeedback={importFeedback}
           onStart={handleStartGame}
           onResume={hasActiveHunt ? () => setShowStartModal(false) : undefined}
+          onOpenGuide={() => setShowGuideModal(true)}
         />
       )}
 
@@ -1961,6 +1975,8 @@ export default function App() {
           }}
         />
       )}
+
+      {showGuideModal && <GuideModal onClose={() => setShowGuideModal(false)} />}
     </div>
   );
 }

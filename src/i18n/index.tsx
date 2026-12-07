@@ -112,6 +112,10 @@ interface TranslationDict {
     daylight: string
   ) => string;
   pauseLabel: string;
+  guideBtn: string;
+  guideBtnTitle: string;
+  guideModalTitle: string;
+  guideModalSubtitle: string;
   kennelDiaryHeaderBtn: string;
   kennelDiaryHeaderTitle: string;
   soundOn: string;
@@ -415,6 +419,10 @@ const FI_DICT: TranslationDict = {
   headerConditions: (mapName, weatherName, tempStr, windDir, windSpeed, daylight) =>
     `${mapName} · ${weatherName} · ${tempStr} °C · Tuuli ${windDir.toLowerCase()} ${windSpeed} m/s · Valoisaa ${daylight}`,
   pauseLabel: 'Tauko',
+  guideBtn: 'Ohjeet',
+  guideBtnTitle: 'Avaa pelin kattavat ohjeet',
+  guideModalTitle: 'Ajossa — Peliohjeet ja käsikirja',
+  guideModalSubtitle: 'Pelimuodot, ajokoe, MML-kartta, riistalajit, koirarodut ja ampuminen',
   kennelDiaryHeaderBtn: 'Tarha & Päiväkirja',
   kennelDiaryHeaderTitle: 'Avaa koiratarha ja jahtipäiväkirjat',
   soundOn: 'Ääni',
@@ -722,6 +730,10 @@ const EN_DICT: TranslationDict = {
   headerConditions: (mapName, weatherName, tempStr, windDir, windSpeed, daylight) =>
     `${mapName} · ${weatherName} · ${tempStr} °C · Wind ${windDir.toLowerCase()} ${windSpeed} m/s · Daylight ${daylight}`,
   pauseLabel: 'Pause',
+  guideBtn: 'Guide',
+  guideBtnTitle: 'Open comprehensive game guide',
+  guideModalTitle: 'Ajossa — Game Guide & Manual',
+  guideModalSubtitle: 'Modes, AJOK trial rules, MML map, wildlife, breeds & shooting',
   kennelDiaryHeaderBtn: 'Kennel & Diary',
   kennelDiaryHeaderTitle: 'Open kennel and hunt diaries',
   soundOn: 'Sound',
