@@ -176,7 +176,8 @@ export class MapRenderer {
     // 10. MML-tieluokat: peltotiet (ajotie) ja metsätiet / kylätiet (reunaviiva + oranssi/punainen/okra ydin)
     for (const road of engine.map.roads) {
       const isFarmRoad = road.kind === 'PELTOTIE';
-      const isRedHighway = !isFarmRoad && engine.map.presetId === 'poyrysjarvi';
+      const isRedHighway =
+        !isFarmRoad && (engine.map.presetId === 'poyrysjarvi' || engine.map.presetId === 'riihioja');
       const isVillageRoad = !isFarmRoad && engine.map.presetId === 'peltokyla';
       ctx.save();
       ctx.lineCap = 'round';

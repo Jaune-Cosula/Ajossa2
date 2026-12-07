@@ -52,6 +52,12 @@ export function createHares(
       ? count >= 2
         ? Math.max(1, Math.round(count * 0.7))
         : 1
+      : map.presetId === 'riihioja'
+      ? count >= 3 && fieldPositions.length > 0
+        ? 2
+        : count >= 2 && fieldPositions.length > 0
+        ? 1
+        : 0
       : map.presetId === 'poyrysjarvi'
       ? count >= 2 && fieldPositions.length > 0
         ? 1

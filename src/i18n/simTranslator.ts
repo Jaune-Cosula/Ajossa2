@@ -36,6 +36,12 @@ export const MAP_EN: Record<MapPresetId, { name: string; subtitle: string; descr
     description:
       'Palomäki, Lapiosuonmäki, and Hakalanmäki ridges, drained Sammalsuo, Pöyryssuo, and Pyöräsuo mires, the Pöyrysjärvi pond, and the Vehkomaa and Kuokkamaa fields.',
   },
+  riihioja: {
+    name: 'Riihioja',
+    subtitle: 'Village fields, mires & rocky ridges',
+    description:
+      'Riihioja and Männistönkulma farmlands, drained Järvisuo and Pyöräsuo mires, the Heimonkangas, Supanmäki, Tinginkallio, and Kortesuonkallio ridges, and road 11869.',
+  },
 };
 
 export const WEATHER_EN: Record<string, { name: string; description: string }> = {
