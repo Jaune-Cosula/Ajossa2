@@ -583,17 +583,17 @@ export class SimulationEngine {
       const interval = Math.max(1, this.timeSec - this.dog.gpsLastPingSec);
       const gpsMoved = Math.hypot(this.dog.pos.x - this.dog.gpsPos.x, this.dog.pos.y - this.dog.gpsPos.y);
       this.dog.gpsSpeedMs = gpsMoved / interval;
-      const barkRate = (this.dog.gpsBarksInInterval / interval) * 60; // haukkua / min
+      const barkRate = Math.round(((this.dog.gpsBarksInInterval / interval) * 60) * 10) / 10; // haukkua / min
       this.dog.gpsPos = { ...this.dog.pos };
       this.dog.gpsLastPingSec = this.timeSec;
       this.dog.gpsBarksInInterval = 0;
       this.dog.gpsTrack.push({
-        x: this.dog.pos.x,
-        y: this.dog.pos.y,
-        timeSec: this.timeSec,
+        x: Math.round(this.dog.pos.x * 10) / 10,
+        y: Math.round(this.dog.pos.y * 10) / 10,
+        timeSec: Math.round(this.timeSec * 10) / 10,
         barkRate,
       });
-      if (this.dog.gpsTrack.length > 1200) {
+      if (this.dog.gpsTrack.length > 30000) {
         this.dog.gpsTrack.shift();
       }
     }
@@ -656,8 +656,11 @@ export class SimulationEngine {
 
     const lastP = this.hunter.path[this.hunter.path.length - 1];
     if (!lastP || Math.hypot(this.hunter.pos.x - lastP.x, this.hunter.pos.y - lastP.y) >= 8) {
-      this.hunter.path.push({ ...this.hunter.pos });
-      if (this.hunter.path.length > 2500) {
+      this.hunter.path.push({
+        x: Math.round(this.hunter.pos.x * 10) / 10,
+        y: Math.round(this.hunter.pos.y * 10) / 10,
+      });
+      if (this.hunter.path.length > 20000) {
         this.hunter.path.shift();
       }
     }

@@ -1249,8 +1249,11 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
   // 5. Tallenna todellinen kuljettu reitti ja lähimuisti
   const lastTrue = dog.truePath[dog.truePath.length - 1];
   if (!lastTrue || Math.hypot(dog.pos.x - lastTrue.x, dog.pos.y - lastTrue.y) >= 8) {
-    dog.truePath.push({ ...dog.pos });
-    if (dog.truePath.length > 3200) dog.truePath.shift();
+    dog.truePath.push({
+      x: Math.round(dog.pos.x * 10) / 10,
+      y: Math.round(dog.pos.y * 10) / 10,
+    });
+    if (dog.truePath.length > 30000) dog.truePath.shift();
   }
   const lastRec = dog.recentTrack[dog.recentTrack.length - 1];
   if (!lastRec || Math.hypot(dog.pos.x - lastRec.x, dog.pos.y - lastRec.y) >= 12) {

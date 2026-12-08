@@ -32,9 +32,9 @@ export const MAP_EN: Record<MapPresetId, { name: string; subtitle: string; descr
   },
   poyrysjarvi: {
     name: 'Pöyrysjärvi',
-    subtitle: 'Mires, ridges & bog pond',
+    subtitle: 'Real MML elevation · mires & ridges',
     description:
-      'Palomäki, Lapiosuonmäki, and Hakalanmäki ridges, drained Sammalsuo, Pöyryssuo, and Pyöräsuo mires, the Pöyrysjärvi pond, and the Vehkomaa and Kuokkamaa fields.',
+      'Built from real MML 10m elevation data (L4414): Vohlanmäki and Palomäki (80.0 m) ridges, Hilsdal, Vehkomaa, and Jokiranta fields, and drained Sammalsuo, Pyöräsuo, and Pöyryssuo mires around Pöyrysjärvi (61.4 m).',
   },
   riihioja: {
     name: 'Riihioja',

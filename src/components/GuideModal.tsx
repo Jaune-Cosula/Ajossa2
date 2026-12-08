@@ -204,8 +204,8 @@ export const GuideModal: React.FC<GuideModalProps> = ({ onClose }) => {
                 <li>
                   <strong>Pöyrysjärvi:</strong>{' '}
                   {isEn
-                    ? 'MML-topographic terrain featuring Palomäki and Lapiosuonmäki ridges, drained Sammalsuo, Pöyryssuo, and Pyöräsuo mires, the Pöyrysjärvi bog pond, and red main roads.'
-                    : 'MML-tyylinen suomaisema Palomäen ja Lapiosuonmäen selänteineen, ojitettuine Pöyryssuon ja Sammalsuon soineen, Pöyrysjärven suolampineen sekä punaisine päineen.'}
+                    ? 'Built on real MML 10m elevation data (L4414): Vohlanmäki and Palomäki (80.0 m) ridges, Hilsdal, Vehkomaa, and Jokiranta fields, and drained Pyöräsuo, Sammalsuo, and Pöyryssuo mires around Pöyrysjärvi (61.4 m).'
+                    : 'Rakennettu aidosta MML 10 m korkeusmallista (L4414): Vohlanmäen ja Palomäen (80,0 m) selänteet, Hilsdalin, Vehkomaan ja Jokirannan pellot sekä Pyöräsuon, Sammalsuon ja Pöyryssuon suot Pöyrysjärvineen (61,4 m).'}
                 </li>
                 <li>
                   <strong>Riihioja:</strong>{' '}

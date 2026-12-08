@@ -1021,25 +1021,38 @@ export class MapRenderer {
     if (!opts.replayMode) {
       const track = engine.dog.gpsTrack;
       if (track.length > 1) {
-        for (let i = 1; i < track.length; i++) {
-          const a = worldToScreen(track[i - 1].x, track[i - 1].y);
-          const b = worldToScreen(track[i].x, track[i].y);
-          const rate = track[i].barkRate;
-          if (rate >= 18) {
+        let activeBucket = -1;
+        let prevScreen = worldToScreen(track[0].x, track[0].y);
+
+        const flushBucket = (bucket: number) => {
+          if (bucket < 0) return;
+          if (bucket === 2) {
             ctx.strokeStyle = 'rgba(220, 38, 38, 0.90)';
             ctx.lineWidth = 2.8;
-          } else if (rate >= 4) {
+          } else if (bucket === 1) {
             ctx.strokeStyle = 'rgba(225, 29, 72, 0.60)';
             ctx.lineWidth = 2.2;
           } else {
             ctx.strokeStyle = 'rgba(234, 88, 12, 0.62)';
             ctx.lineWidth = 1.8;
           }
-          ctx.beginPath();
-          ctx.moveTo(a.x, a.y);
-          ctx.lineTo(b.x, b.y);
           ctx.stroke();
+        };
+
+        for (let i = 1; i < track.length; i++) {
+          const b = worldToScreen(track[i].x, track[i].y);
+          const rate = track[i].barkRate;
+          const bucket = rate >= 18 ? 2 : rate >= 4 ? 1 : 0;
+          if (bucket !== activeBucket) {
+            flushBucket(activeBucket);
+            activeBucket = bucket;
+            ctx.beginPath();
+            ctx.moveTo(prevScreen.x, prevScreen.y);
+          }
+          ctx.lineTo(b.x, b.y);
+          prevScreen = b;
         }
+        flushBucket(activeBucket);
       }
 
       // Koiran viimeisin GPS-piste

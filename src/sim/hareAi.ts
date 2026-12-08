@@ -760,9 +760,12 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
       const pathArr = isNightPhase ? hare.nightPath : hare.truePath;
       const lastP = pathArr[pathArr.length - 1];
       if (!lastP || Math.hypot(hare.pos.x - lastP.x, hare.pos.y - lastP.y) >= 10) {
-        pathArr.push({ ...hare.pos });
-        if (isNightPhase && pathArr.length > 400) pathArr.shift();
-        if (!isNightPhase && pathArr.length > 1800) pathArr.shift();
+        pathArr.push({
+          x: Math.round(hare.pos.x * 10) / 10,
+          y: Math.round(hare.pos.y * 10) / 10,
+        });
+        if (isNightPhase && pathArr.length > 3000) pathArr.shift();
+        if (!isNightPhase && pathArr.length > 25000) pathArr.shift();
       }
     }
   }
