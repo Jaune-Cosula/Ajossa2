@@ -14,6 +14,19 @@ export const TRIAL_SEARCH_BUDGET_SEC = 240 * 60; // 240 min kokonaishakuaika
 export const TRIAL_HEAT_MAX_SEC = 120 * 60; // 120 min per ajoerä
 export const TRIAL_SHORT_LOSS_SEC = 5 * 60; // Alle 5 min hukka lasketaan ajoaikaan
 export const TRIAL_FOX_DQ_SEC = 30 * 60; // 30 min väärän riistan ajo -> sulku
+export const TRIAL_HAKULOISYYS_STEP = 13;
+export const TRIAL_HAKULOISYYS_DQ_SCORE = TRIAL_HAKULOISYYS_STEP * 10;
+export const TRIAL_AJOLOISYYS_STEP = 18;
+export const TRIAL_AJOLOISYYS_DQ_SCORE = TRIAL_AJOLOISYYS_STEP * 10;
+
+export function computeTrialLoosenessPenalties(
+  trial: Pick<TrialLiveState, 'hakuloisyysScoreSec' | 'ajoloisyysScoreSec'>
+): { hakuloisyysPenalty: number; ajoloisyysPenalty: number } {
+  return {
+    hakuloisyysPenalty: Math.min(10, Math.floor(trial.hakuloisyysScoreSec / TRIAL_HAKULOISYYS_STEP)),
+    ajoloisyysPenalty: Math.min(10, Math.floor(trial.ajoloisyysScoreSec / TRIAL_AJOLOISYYS_STEP)),
+  };
+}
 
 function createEmptyHeat(heatNumber: 1 | 2): TrialHeatRecord {
   return {
@@ -80,6 +93,7 @@ export function stepTrial(trial: TrialLiveState, ctx: TrialStepContext): void {
   const barksThisStep = Math.max(0, dog.barksTotal - trial.lastBarkCounted);
   trial.lastBarkCounted = dog.barksTotal;
   trial.barksSinceLastStep = barksThisStep;
+  const barkMode = dog.lastBarkMode ?? dog.mode;
 
   const activeAnimal = dog.activeHareId ? hares.find((h) => h.profile.id === dog.activeHareId) : undefined;
   const activeSpecies = activeAnimal?.profile.species ?? 'METSAJANIS';
@@ -172,13 +186,13 @@ export function stepTrial(trial: TrialLiveState, ctx: TrialStepContext): void {
       // Hakulöysyyden arviointi: haukkuminen kylmällä yöjäljellä tai vapaassa haussa
       if (barksThisStep > 0) {
         const barkAge = dog.lastBarkAgeSec ?? 600;
-        if (dog.mode === 'VAPAA_HAKU' || dog.mode === 'HAUN_JATKAMINEN') {
+        if (barkMode === 'VAPAA_HAKU' || barkMode === 'HAUN_JATKAMINEN') {
           trial.hakuloisyysScoreSec += barksThisStep * 5.0;
-        } else if (dog.mode === 'YOJALJEN_SELVITYS' && barkAge > 210) {
+        } else if (barkMode === 'YOJALJEN_SELVITYS' && barkAge > 210) {
           const weight = barkAge > 750 ? 4.2 : barkAge > 420 ? 2.6 : 1.3;
           trial.hakuloisyysScoreSec += barksThisStep * weight;
         }
-        if (trial.hakuloisyysScoreSec >= 130) {
+        if (trial.hakuloisyysScoreSec >= TRIAL_HAKULOISYYS_DQ_SCORE) {
           disqualifyTrial(
             trial,
             'Koira suljettiin vakavan hakulöysyyden vuoksi (10 tappiopistettä).',
@@ -288,18 +302,29 @@ export function stepTrial(trial: TrialLiveState, ctx: TrialStepContext): void {
           if (trial.driveVoiceQualitySamples.length > 250) {
             trial.driveVoiceQualitySamples.shift();
           }
-          // Jos koira haukkuu ajossa erittäin vanhalle jäljelle (> 340 s), kertyy lievää ajolöysyyttä
-          if (dog.mode === 'AJO' && (dog.lastBarkAgeSec ?? 0) > 340) {
-            trial.ajoloisyysScoreSec += barksThisStep * 2.2;
+          // Jos koira haukkuu ajossa selvästi yli 6 min vanhalle jäljelle (> 360 s), kertyy ajolöysyyttä
+          const barkAge = dog.lastBarkAgeSec ?? 0;
+          if (barkMode === 'AJO' && barkAge > 360) {
+            const weight = barkAge > 540 ? 2.6 : barkAge > 430 ? 1.6 : 0.8;
+            trial.ajoloisyysScoreSec += barksThisStep * weight;
+            if (trial.ajoloisyysScoreSec >= TRIAL_AJOLOISYYS_DQ_SCORE) {
+              disqualifyTrial(
+                trial,
+                'Koira suljettiin vakavan ajolöysyyden vuoksi (10 tappiopistettä).',
+                onLog,
+                onTrialFinished
+              );
+              return;
+            }
           }
         }
       } else {
         trial.inApprovedDrive = false;
 
         // Ajolöysyys hukalla tai hukkatyöskentelyn aikana
-        if (barksThisStep > 0 && (dog.mode === 'HUKKA' || dog.mode === 'HUKKATYOSKENTELY')) {
-          trial.ajoloisyysScoreSec += barksThisStep * 4.5;
-          if (trial.ajoloisyysScoreSec >= 110) {
+        if (barksThisStep > 0 && (barkMode === 'HUKKA' || barkMode === 'HUKKATYOSKENTELY')) {
+          trial.ajoloisyysScoreSec += barksThisStep * 3.5;
+          if (trial.ajoloisyysScoreSec >= TRIAL_AJOLOISYYS_DQ_SCORE) {
             disqualifyTrial(
               trial,
               'Koira suljettiin vakavan ajolöysyyden vuoksi (10 tappiopistettä).',
@@ -552,8 +577,7 @@ export function finalizeTrialResult(
   const propertyPointsTotal = hakuPoints + haukkuPoints + ajotaitoPoints;
 
   // 4. Tappiopisteet (0..10)
-  const hakuloisyysPenalty = Math.min(10, Math.floor(trial.hakuloisyysScoreSec / 13));
-  const ajoloisyysPenalty = Math.min(10, Math.floor(trial.ajoloisyysScoreSec / 11));
+  const { hakuloisyysPenalty, ajoloisyysPenalty } = computeTrialLoosenessPenalties(trial);
   const totalPenaltyPoints = hakuloisyysPenalty + ajoloisyysPenalty;
 
   const rawTotal = driveTimePoints + propertyPointsTotal - totalPenaltyPoints;

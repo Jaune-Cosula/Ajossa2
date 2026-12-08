@@ -64,6 +64,7 @@ import {
   SavedSession,
 } from './sim/saveFiles';
 import { WORLD_SIZE_M } from './sim/terrain';
+import { computeTrialLoosenessPenalties } from './sim/trial';
 import {
   DogTraits,
   HuntMode,
@@ -1459,8 +1460,8 @@ export default function App() {
                 {/* 0. Ajokokeen (AJOK) maastokortti */}
                 {isTrial && trial && engine && (() => {
                   const remainingSearchSec = Math.max(0, trial.totalSearchBudgetSec - trial.searchUsedSec);
-                  const liveHakuPen = Math.min(10, Math.floor(trial.hakuloisyysScoreSec / 13));
-                  const liveAjoPen = Math.min(10, Math.floor(trial.ajoloisyysScoreSec / 11));
+                  const { hakuloisyysPenalty: liveHakuPen, ajoloisyysPenalty: liveAjoPen } =
+                    computeTrialLoosenessPenalties(trial);
                   const canMoveHeat2 = trial.phase === 'ODOTTAA_2_ERAA' && dog?.mode === 'KYTKETTYNA';
                   return (
                     <section className="rounded-lg border border-[#2F5233]/35 bg-white p-3.5 space-y-2.5">

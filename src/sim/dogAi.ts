@@ -473,6 +473,8 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
     const agePenalty =
       dog.mode === 'YOJALJEN_SELVITYS'
         ? ev.ageSec / (320 + dog.traits.yojaljenSelvitys * 480)
+        : dog.mode === 'AJO'
+        ? ev.ageSec / (340 + dog.traits.yojaljenSelvitys * 380)
         : ev.ageSec / (900 + dog.traits.yojaljenSelvitys * 1800);
     const dirBonus = dog.mode === 'AJO' || dog.mode === 'YOJALJEN_SELVITYS' ? Math.max(-0.2, align * 0.45) : 0;
     const flightBonus = ev.node.isFlight ? 0.85 : 0;
@@ -1020,16 +1022,21 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
 
         // Ajohaukun tiheys riippuu jäljen tuoreudesta, haukkuherkkyydestä ja kertovuudesta.
         // Ajetun jäniksen <= 5 min (300 s) vanhalla jäljellä koira antaa ajohaukkua eikä putoa selvitystilaan.
+        // Rehellinen koira vaikenee jäljen jäähtyessä yli ~5 minuuttiin; löysä koira voi jatkaa haukkua vanhemmallekin jäljelle.
         const isChasedHareTrail = Boolean(dog.activeHareId && bestScent.hareId === dog.activeHareId);
         const honesty = dog.traits.rehellisyys ?? 0.78;
         const expressiveness = dog.traits.haukunKertovuus ?? 0.70;
-        let driveCadence = computeBarkCadenceSec(
-          dog.traits.haukkuherkkyys,
-          bestScent.ageSec,
-          bestScent.effectiveStrength,
-          honesty,
-          expressiveness
-        );
+        const maxDriveBarkAgeSec = computeMaxDriveBarkAgeSec(dog.traits);
+        let driveCadence =
+          bestScent.ageSec <= maxDriveBarkAgeSec
+            ? computeBarkCadenceSec(
+                dog.traits.haukkuherkkyys,
+                bestScent.ageSec,
+                bestScent.effectiveStrength,
+                honesty,
+                expressiveness
+              )
+            : null;
         if (driveCadence === null && isChasedHareTrail && bestScent.ageSec <= 300) {
           driveCadence = Math.max(
             1.6,
@@ -1123,7 +1130,9 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
           const refScent =
             dog.activeHareId && closestPerceived.hareId === dog.activeHareId ? closestPerceived : bestScent;
           const isChasedHareTrail = Boolean(dog.activeHareId && refScent.hareId === dog.activeHareId);
+          const maxDriveBarkAgeSec = computeMaxDriveBarkAgeSec(dog.traits);
           const canVoiceTrail =
+            refScent.ageSec <= maxDriveBarkAgeSec &&
             computeBarkCadenceSec(
               dog.traits.haukkuherkkyys,
               refScent.ageSec,
@@ -1219,9 +1228,12 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
       moveDogToward(dog, dog.currentTarget, workSpeed, dtSec, map);
 
       // Epärehellinen tai hyvin herkkä koira voi antaa hukalla yksittäisiä haukahduksia (ajolöysyysriski!)
+      // Rehellinen koira (rehellisyys >= 0.74 ja haukkuherkkyys <= 0.80) työskentelee hukalla äänettömästi.
       const honesty = dog.traits.rehellisyys ?? 0.78;
-      const lossBarkProb = Math.max(0, (1 - honesty) * 0.14 + Math.max(0, dog.traits.haukkuherkkyys - 0.70) * 0.12);
-      if (lossBarkProb > 0.01 && rng.next() < lossBarkProb * dtSec) {
+      const lossBarkProb =
+        Math.max(0, 0.74 - honesty) * 0.12 +
+        Math.max(0, dog.traits.haukkuherkkyys - 0.80) * 0.09;
+      if (lossBarkProb > 0.004 && rng.next() < lossBarkProb * dtSec) {
         emitDogBark(dog, timeSec, 0.35, 999, onBark);
       }
       break;
@@ -1401,6 +1413,14 @@ function emitDogBark(
   dog.barksTotal++;
   dog.gpsBarksInInterval++;
   onBark?.({ ...dog.pos }, intensity, dog.mode);
+}
+
+function computeMaxDriveBarkAgeSec(traits: DogTraits): number {
+  const honesty = traits.rehellisyys ?? 0.78;
+  const looseDrive =
+    Math.max(0, 0.74 - honesty) * 1.35 +
+    Math.max(0, traits.haukkuherkkyys - 0.80) * 0.55;
+  return 312 + looseDrive * 480;
 }
 
 /**
