@@ -21,7 +21,7 @@ export type TerrainType =
   | 'OJA'            // Kuivatusoja / puro: katkaisee jälkeä, jänis voi loikata yli
   | 'VESI';          // Lampi tai järvi: avovesi kierretään, jäällä kulku mahdollista
 
-export type MapPresetId = 'salokangas' | 'peltokyla' | 'poyrysjarvi' | 'riihioja';
+export type MapPresetId = 'salokangas' | 'peltokyla' | 'poyrysjarvi' | 'riihioja' | 'kangasmaki';
 
 export interface MapPreset {
   id: MapPresetId;

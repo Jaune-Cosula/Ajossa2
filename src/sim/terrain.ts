@@ -1,4 +1,10 @@
 import {
+  KANGASMAKI_COVER_RLE,
+  KANGASMAKI_ELEV_B64,
+  KANGASMAKI_ELEV_BASE_M,
+  KANGASMAKI_ELEV_STEP_M,
+} from './kangasmakiRealData';
+import {
   POYRYSJARVI_COVER_RLE,
   POYRYSJARVI_ELEV_B64,
   POYRYSJARVI_ELEV_BASE_M,
@@ -40,6 +46,13 @@ export const MAP_PRESETS: MapPreset[] = [
     subtitleFi: 'Kyläpeltoja, suonotkoja ja kallioharjanteita',
     descriptionFi:
       'Riihiojan ja Männistönkulman peltoaukeat, ojitetut Järvisuo ja Pyöräsuo, Heimonkankaan, Supanmäen, Tinginkallion ja Kortesuonkallion selänteet sekä tie 11869.',
+  },
+  {
+    id: 'kangasmaki',
+    nameFi: 'Kangasmäki',
+    subtitleFi: 'Aito MML-korkeusmalli · harjut, ojat ja pellot',
+    descriptionFi:
+      'MML:n oikeaan 10 m korkeusmalliin (L4414) pohjautuva maasto Murrosta Kangasmäkeen ja Peltolaan: Niemenojan puro, jyrkät kallioselänteet (yli 90 m), laajat peltoaukeat, ojitetut korvet sekä Harjulan ja Hakamäen tienoot.',
   },
 ];
 
@@ -102,6 +115,8 @@ export class WorldMap {
       this.generatePoyrysjarvi(seed);
     } else if (this.presetId === 'riihioja') {
       this.generateRiihioja(seed);
+    } else if (this.presetId === 'kangasmaki') {
+      this.generateKangasmaki(seed);
     } else {
       this.generateSalokangas(seed);
     }
@@ -860,6 +875,355 @@ export class WorldMap {
       { id: 'den-j4', kindFi: 'Ladon alus', pos: this.clampToWorld({ x: 2040 + rng.range(-45, 45), y: 1260 + rng.range(-35, 35) }, 160) },
       { id: 'den-j5', kindFi: 'Ladon alus', pos: this.clampToWorld({ x: 350 + rng.range(-40, 40), y: 2060 + rng.range(-45, 45) }, 160) },
       { id: 'den-j6', kindFi: 'Rumpu', pos: this.clampToWorld({ x: 2020 + rng.range(-25, 25), y: 1520 + rng.range(-25, 25) }, 160) }
+    );
+  }
+
+  /**
+   * Kartta 5: Kangasmäki — aito MML-korkeusmalli (10 m DEM, lehti L4414: E 429700..432700, N 6731550..6734550)
+   * ja kuvanmukainen maasto Murrosta Kangasmäkeen ja Peltolaan (Niemenoja, Harjula, Hakamäki, Kangasmäki, Peltola),
+   * eteläreunassa luontevasti jatkettu korkeusmalliin sidottu metsä-, suo- ja peltovyöhyke.
+   */
+  private generateKangasmaki(seed: number): void {
+    const rng = new SeededRandom(seed ^ 0x4f1bbcdc);
+    const moistureNoise = new ValueNoise2D(seed ^ 0x8a2d5c11);
+    const coverNoise = new ValueNoise2D(seed ^ 0x5d1e9b47);
+    const detailNoise = new ValueNoise2D(seed ^ 0x2c97e103);
+
+    // 1. Pura aito MML 10 m korkeusmalli (53.0 m .. 95.34 m) ja maankäyttöluokitus
+    const rawElevStr = atob(KANGASMAKI_ELEV_B64);
+    const coverCodes: string[] = [];
+    let numBuf = 0;
+    for (let i = 0; i < KANGASMAKI_COVER_RLE.length; i++) {
+      const code = KANGASMAKI_COVER_RLE.charCodeAt(i);
+      if (code >= 48 && code <= 57) {
+        numBuf = numBuf * 10 + (code - 48);
+      } else {
+        const count = numBuf > 0 ? numBuf : 1;
+        const ch = KANGASMAKI_COVER_RLE[i];
+        for (let k = 0; k < count; k++) coverCodes.push(ch);
+        numBuf = 0;
+      }
+    }
+
+    for (let gy = 0; gy < GRID_DIM; gy++) {
+      for (let gx = 0; gx < GRID_DIM; gx++) {
+        const idx = this.idx(gx, gy);
+        const wx = (gx + 0.5) * CELL_SIZE_M;
+        const wy = (gy + 0.5) * CELL_SIZE_M;
+
+        const elevM = KANGASMAKI_ELEV_BASE_M + rawElevStr.charCodeAt(idx) * KANGASMAKI_ELEV_STEP_M;
+        this.elevation[idx] = elevM;
+
+        const code = coverCodes[idx] ?? 'F';
+        if (code === 'P') {
+          this.baseCells[idx] = 'PELTO';
+        } else if (code === 'S') {
+          this.baseCells[idx] = 'SUO';
+        } else if (code === 'T') {
+          this.baseCells[idx] = 'TAIMIKKO';
+        } else {
+          // Metsämaa jaotellaan korkeuden (kallioselänteet -> männikkö), kosteuden ja tiheyden mukaan
+          const moist = moistureNoise.fbm(wx / 540, wy / 540, 3, 0.54, 2.0);
+          const cover = coverNoise.fbm(wx / 340 + 3.1, wy / 340 + 6.4, 3, 0.5, 2.0);
+          const detail = detailNoise.fbm(wx / 180 + 8.2, wy / 180 + 2.9, 2, 0.5, 2.0);
+
+          if (elevM >= 77.5 && moist < 0.62) {
+            this.baseCells[idx] = 'MANNIKKO';
+          } else if (wy >= 2240 && elevM < 65.8 && moist > 0.54) {
+            this.baseCells[idx] = 'SUO';
+          } else if (cover > 0.60 && detail > 0.44) {
+            this.baseCells[idx] = 'TAIMIKKO';
+          } else if ((moist > 0.48 && cover > 0.41) || (elevM < 66.0 && cover > 0.45)) {
+            this.baseCells[idx] = 'KUUSIKKO';
+          } else if (moist < 0.43) {
+            this.baseCells[idx] = 'MANNIKKO';
+          } else {
+            this.baseCells[idx] = 'SEKAMETSA';
+          }
+        }
+      }
+    }
+
+    // 2. Aidot MML-punaiset päätiet (Pakaantie kulkee lännestä Hakamäen ja Kangasmäen kautta itään)
+    const mainHighway: Vec2[] = [
+      { x: 0, y: 396 },
+      { x: 240, y: 648 },
+      { x: 480, y: 796 },
+      { x: 720, y: 888 },
+      { x: 960, y: 1055 },
+      { x: 1280, y: 1140 },
+      { x: 1600, y: 1165 },
+      { x: 1920, y: 1185 },
+      { x: 2160, y: 1183 },
+      { x: 2400, y: 1255 },
+      { x: 2640, y: 1203 },
+      { x: 2880, y: 1121 },
+      { x: 3000, y: 935 },
+    ];
+    const neCornerHighway: Vec2[] = [
+      { x: 2940, y: 0 },
+      { x: 3000, y: 184 },
+    ];
+
+    // 3. Kylätiet ja peltotiet (Murto, Harjula, Hakamäki, Kangasmäki, Peltola sekä eteläinen metsäautotie)
+    const murtoHarjulaRoad: Vec2[] = [
+      { x: 1660, y: 0 },
+      { x: 1590, y: 190 },
+      { x: 1550, y: 360 },
+      { x: 1760, y: 510 },
+      { x: 2100, y: 420 },
+      { x: 2450, y: 730 },
+      { x: 2740, y: 860 },
+      { x: 3000, y: 740 },
+    ];
+    const harjulaNorthBranch: Vec2[] = [
+      { x: 2100, y: 420 },
+      { x: 2330, y: 180 },
+      { x: 2380, y: 0 },
+    ];
+    const kangasmakiPeltolaRoad: Vec2[] = [
+      { x: 2740, y: 860 },
+      { x: 2680, y: 1030 },
+      { x: 2720, y: 1210 },
+      { x: 2800, y: 1410 },
+      { x: 2520, y: 1660 },
+      { x: 2460, y: 2010 },
+      { x: 2470, y: 2420 },
+      { x: 2560, y: 2800 },
+      { x: 2620, y: 3000 },
+    ];
+    const hakamakiLoopRoad: Vec2[] = [
+      { x: 2140, y: 1185 },
+      { x: 2090, y: 1415 },
+      { x: 1920, y: 1520 },
+      { x: 1830, y: 1465 },
+    ];
+    const peltolaWestRoad: Vec2[] = [
+      { x: 2460, y: 2010 },
+      { x: 2210, y: 1980 },
+      { x: 1900, y: 2110 },
+      { x: 1520, y: 2020 },
+      { x: 1380, y: 2320 },
+      { x: 1290, y: 2710 },
+      { x: 1340, y: 3000 },
+    ];
+    const westForestRoad: Vec2[] = [
+      { x: 0, y: 1520 },
+      { x: 420, y: 1440 },
+      { x: 820, y: 1420 },
+      { x: 1050, y: 1540 },
+      { x: 1120, y: 1780 },
+      { x: 1080, y: 2040 },
+      { x: 1260, y: 2260 },
+      { x: 1380, y: 2320 },
+    ];
+    const nwHillLoopRoad: Vec2[] = [
+      { x: 620, y: 0 },
+      { x: 650, y: 180 },
+      { x: 820, y: 240 },
+      { x: 940, y: 140 },
+      { x: 880, y: 0 },
+    ];
+    const southRidgeForestTrack: Vec2[] = [
+      { x: 0, y: 2460 },
+      { x: 410, y: 2540 },
+      { x: 840, y: 2680 },
+      { x: 1290, y: 2710 },
+    ];
+
+    this.roads.push(
+      { id: 'tie-pakaa', kind: 'METSATIE', nameFi: 'Pakaantie', points: this.subdividePolyline(mainHighway, 35), widthM: 9 },
+      { id: 'tie-pakaa-koillis', kind: 'METSATIE', points: this.subdividePolyline(neCornerHighway, 30), widthM: 9 },
+      { id: 'tie-murto-harjula', kind: 'PELTOTIE', nameFi: 'Harjulantie', points: this.subdividePolyline(murtoHarjulaRoad, 35), widthM: 6.5 },
+      { id: 'tie-harjula-pohj', kind: 'PELTOTIE', points: this.subdividePolyline(harjulaNorthBranch, 35), widthM: 6 },
+      { id: 'tie-kangasmaki-peltola', kind: 'PELTOTIE', nameFi: 'Kangasmäentie', points: this.subdividePolyline(kangasmakiPeltolaRoad, 35), widthM: 6.5 },
+      { id: 'tie-hakamaki', kind: 'PELTOTIE', nameFi: 'Hakamäentie', points: this.subdividePolyline(hakamakiLoopRoad, 30), widthM: 6 },
+      { id: 'tie-peltola-lansi', kind: 'PELTOTIE', nameFi: 'Peltolantie', points: this.subdividePolyline(peltolaWestRoad, 35), widthM: 6.5 },
+      { id: 'tie-lansi-suo', kind: 'PELTOTIE', points: this.subdividePolyline(westForestRoad, 35), widthM: 6.5 },
+      { id: 'tie-luode-kumpu', kind: 'PELTOTIE', points: this.subdividePolyline(nwHillLoopRoad, 30), widthM: 6 },
+      { id: 'tie-etela-metsa', kind: 'PELTOTIE', points: this.subdividePolyline(southRidgeForestTrack, 35), widthM: 6 }
+    );
+
+    // 4. Metsäpolut ja kärryurat
+    this.paths.push(
+      {
+        id: 'polku-murto',
+        kind: 'POLKU',
+        points: this.subdividePolyline(
+          [
+            { x: 1850, y: 0 },
+            { x: 1840, y: 260 },
+            { x: 1840, y: 490 },
+          ],
+          35
+        ),
+        widthM: 5,
+      },
+      {
+        id: 'polku-niemenoja',
+        kind: 'POLKU',
+        points: this.subdividePolyline(
+          [
+            { x: 860, y: 1110 },
+            { x: 1080, y: 1010 },
+            { x: 1320, y: 860 },
+            { x: 1510, y: 720 },
+          ],
+          35
+        ),
+        widthM: 5,
+      },
+      {
+        id: 'polku-kangasmaki-harju',
+        kind: 'POLKU',
+        points: this.subdividePolyline(
+          [
+            { x: 2540, y: 1220 },
+            { x: 2560, y: 1010 },
+            { x: 2630, y: 840 },
+          ],
+          35
+        ),
+        widthM: 5,
+      },
+      {
+        id: 'polku-hakamaki-peltola',
+        kind: 'POLKU',
+        points: this.subdividePolyline(
+          [
+            { x: 1920, y: 1520 },
+            { x: 2240, y: 1600 },
+            { x: 2520, y: 1660 },
+          ],
+          35
+        ),
+        widthM: 5,
+      },
+      {
+        id: 'polku-etelasuo',
+        kind: 'POLKU',
+        points: this.subdividePolyline(
+          [
+            { x: 450, y: 1960 },
+            { x: 780, y: 1940 },
+            { x: 1080, y: 2040 },
+          ],
+          35
+        ),
+        widthM: 5,
+      }
+    );
+
+    // 5. Niemenoja-puro sekä Murron ja lounaiskulman ojitusverkostot
+    this.ditches.push(
+      {
+        id: 'oja-niemenoja',
+        kind: 'OJA',
+        points: this.subdividePolyline(
+          [
+            { x: 820, y: 950 },
+            { x: 1010, y: 760 },
+            { x: 1160, y: 540 },
+            { x: 1320, y: 310 },
+            { x: 1410, y: 0 },
+          ],
+          35
+        ),
+        widthM: 5.8,
+      },
+      {
+        id: 'oja-murto-kokooja',
+        kind: 'OJA',
+        points: this.subdividePolyline(
+          [
+            { x: 1640, y: 160 },
+            { x: 2080, y: 130 },
+            { x: 2360, y: 60 },
+            { x: 2680, y: 190 },
+            { x: 3000, y: 310 },
+          ],
+          35
+        ),
+        widthM: 5.4,
+      },
+      {
+        id: 'oja-lounais-kokooja',
+        kind: 'OJA',
+        points: this.subdividePolyline(
+          [
+            { x: 1200, y: 1240 },
+            { x: 1140, y: 1520 },
+            { x: 1220, y: 1780 },
+            { x: 1420, y: 1960 },
+            { x: 1540, y: 2560 },
+            { x: 1610, y: 3000 },
+          ],
+          35
+        ),
+        widthM: 5.6,
+      }
+    );
+
+    const ditchSegs: [number, number, number, number][] = [
+      // Niemenojan pohjoissuon ojat
+      [1110, 60, 1460, 30],
+      [1130, 150, 1490, 120],
+      [1150, 240, 1460, 210],
+      // Länsipuolen suo-ojat
+      [140, 1180, 560, 1340],
+      [180, 1320, 590, 1480],
+      // Keskietelän rämeojat
+      [960, 1320, 1380, 1540],
+      [920, 1480, 1340, 1700],
+      [880, 1640, 1300, 1860],
+      [1380, 2520, 1690, 2480],
+      [1390, 2660, 1700, 2620],
+      // Pelto-ojat Hakamäen ja Kangasmäen välissä
+      [2160, 660, 2160, 1160],
+      [2240, 1300, 2240, 1620],
+    ];
+    ditchSegs.forEach(([x1, y1, x2, y2], idx) => {
+      this.ditches.push({
+        id: `oja-kangas-${idx + 1}`,
+        kind: 'OJA',
+        points: [
+          { x: x1, y: y1 },
+          { x: x2, y: y2 },
+        ],
+        widthM: 4.5,
+      });
+    });
+
+    // 6. Rasteroi ojat, polut ja tiet oikeassa tärkeysjärjestyksessä
+    this.rasterizeFeatures(this.ditches, 'OJA');
+    this.rasterizeFeatures(this.paths, 'POLKU');
+    this.rasterizeFeatures(
+      this.roads.filter((r) => r.kind === 'PELTOTIE'),
+      'PELTOTIE'
+    );
+    this.rasterizeFeatures(
+      this.roads.filter((r) => r.kind === 'METSATIE'),
+      'METSATIE'
+    );
+
+    // 7. Aidon MML-kartan mukainen nimistö
+    this.places.push(
+      { name: 'Murto', kind: 'ALUE', pos: { x: 1690, y: 120 } },
+      { name: 'Niemenoja', kind: 'SUO', pos: { x: 1140, y: 520 } },
+      { name: 'Harjula', kind: 'ALUE', pos: { x: 2340, y: 490 } },
+      { name: 'Hakamäki', kind: 'PELTO', pos: { x: 2150, y: 1450 } },
+      { name: 'Kangasmäki', kind: 'KANGAS', pos: { x: 2820, y: 1430 } },
+      { name: 'Peltola', kind: 'PELTO', pos: { x: 2560, y: 2020 } }
+    );
+
+    // 8. Ketun ja pienpetojen luontaiset piilopaikat
+    this.denSites.push(
+      { id: 'den-k1', kindFi: 'Louhikko', pos: this.clampToWorld({ x: 1610 + rng.range(-45, 45), y: 740 + rng.range(-45, 45) }, 160) },
+      { id: 'den-k2', kindFi: 'Louhikko', pos: this.clampToWorld({ x: 2530 + rng.range(-40, 40), y: 1120 + rng.range(-45, 45) }, 160) },
+      { id: 'den-k3', kindFi: 'Pesäluola', pos: this.clampToWorld({ x: 1080 + rng.range(-55, 55), y: 1100 + rng.range(-55, 55) }, 160) },
+      { id: 'den-k4', kindFi: 'Pesäluola', pos: this.clampToWorld({ x: 420 + rng.range(-55, 55), y: 2160 + rng.range(-55, 55) }, 160) },
+      { id: 'den-k5', kindFi: 'Ladon alus', pos: this.clampToWorld({ x: 2490 + rng.range(-40, 40), y: 1960 + rng.range(-40, 40) }, 160) },
+      { id: 'den-k6', kindFi: 'Rumpu', pos: this.clampToWorld({ x: 1600 + rng.range(-25, 25), y: 1165 + rng.range(-25, 25) }, 160) }
     );
   }
 

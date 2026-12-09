@@ -177,7 +177,10 @@ export class MapRenderer {
     for (const road of engine.map.roads) {
       const isFarmRoad = road.kind === 'PELTOTIE';
       const isRedHighway =
-        !isFarmRoad && (engine.map.presetId === 'poyrysjarvi' || engine.map.presetId === 'riihioja');
+        !isFarmRoad &&
+        (engine.map.presetId === 'poyrysjarvi' ||
+          engine.map.presetId === 'riihioja' ||
+          engine.map.presetId === 'kangasmaki');
       const isVillageRoad = !isFarmRoad && engine.map.presetId === 'peltokyla';
       ctx.save();
       ctx.lineCap = 'round';

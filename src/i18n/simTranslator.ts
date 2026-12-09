@@ -42,6 +42,12 @@ export const MAP_EN: Record<MapPresetId, { name: string; subtitle: string; descr
     description:
       'Riihioja and Männistönkulma farmlands, drained Järvisuo and Pyöräsuo mires, the Heimonkangas, Supanmäki, Tinginkallio, and Kortesuonkallio ridges, and road 11869.',
   },
+  kangasmaki: {
+    name: 'Kangasmäki',
+    subtitle: 'Real MML elevation · ridges, ditches & fields',
+    description:
+      'Built from real MML 10m elevation data (L4414) from Murto to Kangasmäki and Peltola: Niemenoja brook, steep rocky ridges (over 90 m), wide farmlands, drained boggy woods, and the Harjula and Hakamäki areas.',
+  },
 };
 
 export const WEATHER_EN: Record<string, { name: string; description: string }> = {

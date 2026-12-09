@@ -187,7 +187,7 @@ export const GuideModal: React.FC<GuideModalProps> = ({ onClose }) => {
       case 'terrain':
         return (
           <div className="space-y-3">
-            <SectionBlock title={isEn ? 'Four 3 × 3 km Maps' : 'Neljä 3 × 3 km kartta-aluetta'}>
+            <SectionBlock title={isEn ? 'Five 3 × 3 km Maps' : 'Viisi 3 × 3 km kartta-aluetta'}>
               <ul className="list-disc space-y-1 pl-4">
                 <li>
                   <strong>Salokangas:</strong>{' '}
@@ -212,6 +212,12 @@ export const GuideModal: React.FC<GuideModalProps> = ({ onClose }) => {
                   {isEn
                     ? 'Village fields around Riihioja and Männistönkulma, drained Järvisuo and Pyöräsuo mires, steep Heimonkangas, Supanmäki, Tinginkallio, and Kortesuonkallio ridges, and road 11869.'
                     : 'Riihiojan ja Männistönkulman peltoaukeat, ojitetut Järvisuo ja Pyöräsuo, jyrkät Heimonkankaan, Supanmäen, Tinginkallion ja Kortesuonkallion selänteet sekä tie 11869.'}
+                </li>
+                <li>
+                  <strong>Kangasmäki:</strong>{' '}
+                  {isEn
+                    ? 'Built on real MML 10m elevation data (L4414) from Murto to Kangasmäki and Peltola: Niemenoja brook, steep rocky ridges (over 90 m), wide farmlands, drained boggy woods, and the Harjula and Hakamäki areas.'
+                    : 'Rakennettu aidosta MML 10 m korkeusmallista (L4414) Murrosta Kangasmäkeen ja Peltolaan: Niemenojan puro, jyrkät kallioselänteet (yli 90 m), laajat peltoaukeat, ojitetut korvet sekä Harjulan ja Hakamäen tienoot.'}
                 </li>
               </ul>
             </SectionBlock>
@@ -282,8 +288,8 @@ export const GuideModal: React.FC<GuideModalProps> = ({ onClose }) => {
                   </div>
                   <p>
                     {isEn
-                      ? 'Found around open fields and farm tracks (especially in Peltokylä and Riihioja). Faster on open ground, runs straighter lines, and readily takes to roads and tracks—making road work and line steadiness crucial.'
-                      : 'Viihtyy peltoaukeilla ja peltoteiden varsilla (erityisesti Peltokylässä ja Riihiojalla). Juoksee nopeasti ja suoraviivaisemmin pitkin teitä ja peltoja, mikä testaa koiran tie- ja estetyöskentelyä.'}
+                      ? 'Found around open fields and farm tracks (especially in Peltokylä, Riihioja, and Kangasmäki). Faster on open ground, runs straighter lines, and readily takes to roads and tracks—making road work and line steadiness crucial.'
+                      : 'Viihtyy peltoaukeilla ja peltoteiden varsilla (erityisesti Peltokylässä, Riihiojalla ja Kangasmäellä). Juoksee nopeasti ja suoraviivaisemmin pitkin teitä ja peltoja, mikä testaa koiran tie- ja estetyöskentelyä.'}
                   </p>
                 </div>
 
