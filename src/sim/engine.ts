@@ -1411,6 +1411,7 @@ export class SimulationEngine {
     this.dog.gpsPos = { ...bestPt };
     this.dog.activeHareId = null;
     this.dog.visitedNodeIds.clear();
+    this.dog.abandonedNightZones = [];
     this.dog.gpsTrack.push({ x: bestPt.x, y: bestPt.y, timeSec: this.timeSec, barkRate: 0 });
     this.addLog(
       'METSASTAJA',

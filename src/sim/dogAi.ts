@@ -254,6 +254,15 @@ export function createDog(startPos: Vec2, traits: DogTraits = DEFAULT_FINNISH_HO
     gpsBarksInInterval: 0,
     bayedAnimalId: null,
     bayStartTimeSec: 0,
+    nightTrailStartTimeSec: 0,
+    nightTrailProgressPos: null,
+    nightTrailProgressTimeSec: 0,
+    nightTrailBreadcrumbs: [],
+    nightTrailCastPhase: 'FOLLOW',
+    nightTrailCastStartTimeSec: 0,
+    nightTrailCastOrigin: null,
+    nightTrailCastAttempts: 0,
+    abandonedNightZones: [],
   };
 }
 
@@ -453,13 +462,53 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
       continue;
     }
 
-    // Yöjäljellä, ajossa, hukassa ja hukkatyöskentelyssä vaaditaan käymätön jälkisegmentti, jotta koira etenee eikä jää pyörimään paikalleen
+    // Hylätyllä yöjälkialueella koira ohittaa yli 5 min vanhat jäljet, jotta se ei palaa pyörimään samaan umpikujaan
+    if (
+      ev.ageSec >= 300 &&
+      dog.abandonedNightZones &&
+      dog.abandonedNightZones.length > 0 &&
+      (dog.mode === 'VAPAA_HAKU' || dog.mode === 'HAUN_JATKAMINEN' || dog.mode === 'YOJALJEN_SELVITYS')
+    ) {
+      let inAbandoned = false;
+      for (const z of dog.abandonedNightZones) {
+        if (timeSec < z.untilSec && Math.hypot(ev.driftedX - z.x, ev.driftedY - z.y) <= z.radiusM) {
+          inAbandoned = true;
+          break;
+        }
+      }
+      if (inAbandoned) continue;
+    }
+
+    // Laajennetussa haussa yöjäljeltä ohitetaan saman umpisolmun vanhat jäljet
+    if (
+      dog.mode === 'YOJALJEN_SELVITYS' &&
+      dog.nightTrailCastPhase === 'WIDEN_CAST' &&
+      ev.ageSec >= 300
+    ) {
+      const castOrigin = dog.nightTrailCastOrigin ?? dog.nightTrailProgressPos;
+      if (castOrigin && Math.hypot(ev.driftedX - castOrigin.x, ev.driftedY - castOrigin.y) < 95) {
+        continue;
+      }
+      if (dog.nightTrailBreadcrumbs) {
+        let nearOldBreadcrumb = false;
+        for (const bc of dog.nightTrailBreadcrumbs) {
+          if (Math.hypot(ev.driftedX - bc.x, ev.driftedY - bc.y) < 65) {
+            nearOldBreadcrumb = true;
+            break;
+          }
+        }
+        if (nearOldBreadcrumb) continue;
+      }
+    }
+
+    // Yöjäljellä, ajossa, hukassa, hukkatyöskentelyssä ja haussa vältetään jo käytyjä kylmiä jälkiä
     if (
       alreadyVisited &&
       (dog.mode === 'YOJALJEN_SELVITYS' ||
         dog.mode === 'AJO' ||
         dog.mode === 'HUKKA' ||
-        dog.mode === 'HUKKATYOSKENTELY')
+        dog.mode === 'HUKKATYOSKENTELY' ||
+        ((dog.mode === 'VAPAA_HAKU' || dog.mode === 'HAUN_JATKAMINEN') && ev.ageSec >= 120))
     ) {
       continue;
     }
@@ -573,9 +622,9 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
       dog.visitedNodeIds.add(ev.node.id);
     }
   }
-  if (dog.visitedNodeIds.size > 1500) {
+  if (dog.visitedNodeIds.size > 4500) {
     // Pidä muistijoukko rajattuna
-    const keep = Array.from(dog.visitedNodeIds).slice(-750);
+    const keep = Array.from(dog.visitedNodeIds).slice(-3000);
     dog.visitedNodeIds = new Set(keep);
   }
 
@@ -796,6 +845,15 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
     }
 
     case 'YOJALJEN_SELVITYS': {
+      if (!dog.nightTrailStartTimeSec) {
+        dog.nightTrailStartTimeSec = timeSec;
+        dog.nightTrailProgressPos = { ...dog.pos };
+        dog.nightTrailProgressTimeSec = timeSec;
+        dog.nightTrailBreadcrumbs = [{ ...dog.pos }];
+        dog.nightTrailCastPhase = 'FOLLOW';
+        dog.nightTrailCastAttempts = 0;
+      }
+
       if (visualFlushHare) {
         dog.remuBurstRemainingSec = 0;
         dog.activeHareId = visualFlushHare.profile.id;
@@ -808,8 +866,14 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
         break;
       }
 
-      // Jos koira on jo aiemmin ajanut tätä jänistä ja pääsee takaisin sen <= 5 min vanhalle jäljelle, ajo ja haukku alkavat heti
-      if (dog.activeHareId && bestScent && bestScent.hareId === dog.activeHareId && bestScent.ageSec <= 300) {
+      // Jos koira on jo aiemmin ajanut tätä jänistä ja pääsee takaisin sen <= 4.5 min vanhalle jäljelle, ajo ja haukku alkavat heti
+      if (
+        dog.activeHareId &&
+        bestScent &&
+        bestScent.hareId === dog.activeHareId &&
+        bestScent.ageSec <= 270 &&
+        timeSec - dog.nightTrailStartTimeSec >= 6
+      ) {
         dog.remuBurstRemainingSec = 0;
         dog.lastStrongScentPos = { x: bestScent.x, y: bestScent.y };
         dog.lastStrongScentTimeSec = timeSec;
@@ -833,6 +897,86 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
         transitionDogMode(dog, 'YLOSOTTO', timeSec, onEvent, `${dog.traits.name} otti kuuman jäljen ja nosti riistan.`);
         if (animalById.get(bestScent.hareId)?.profile.species !== 'SUPIKOIRA') {
           onStats?.('JUMP');
+        }
+        break;
+      }
+
+      const stallLimitSec = (600 + dog.traits.sitkeys * 300 + dog.traits.yojaljenSelvitys * 150) * (1 - dog.fatigue * 0.25);
+      const totalColdLimitSec = (960 + dog.traits.sitkeys * 300 + dog.traits.yojaljenSelvitys * 150) * (1 - dog.fatigue * 0.20);
+
+      // Laajennettu haku yöjäljen jatkon löytämiseksi, kun jälki ei johda eteenpäin
+      if (dog.nightTrailCastPhase === 'WIDEN_CAST') {
+        const castOrigin = dog.nightTrailCastOrigin ?? dog.nightTrailProgressPos ?? dog.pos;
+        const castElapsed = timeSec - (dog.nightTrailCastStartTimeSec ?? timeSec);
+        const castMaxSec = 150 + dog.traits.haunTehokkuus * 60 + dog.traits.sitkeys * 60;
+
+        if (bestScent) {
+          const distFromOrigin = Math.hypot(bestScent.x - castOrigin.x, bestScent.y - castOrigin.y);
+          const isNoticeablyFresher =
+            bestScent.ageSec < 480 ||
+            (dog.nightTrailLastAgeSec !== undefined && bestScent.ageSec < dog.nightTrailLastAgeSec * 0.72);
+          if (distFromOrigin >= 95 || isNoticeablyFresher) {
+            dog.nightTrailCastPhase = 'FOLLOW';
+            dog.nightTrailProgressPos = { x: bestScent.x, y: bestScent.y };
+            dog.nightTrailProgressTimeSec = timeSec;
+            dog.nightTrailBreadcrumbs = [...(dog.nightTrailBreadcrumbs ?? []), { x: bestScent.x, y: bestScent.y }].slice(-14);
+            // Jatkolla koiralle jää rajattu ~7 min aika nostaa jänis ennen uutta hakua
+            dog.nightTrailStartTimeSec = Math.max(dog.nightTrailStartTimeSec, timeSec - Math.max(0, totalColdLimitSec - 420));
+            dog.lastStrongScentPos = { x: bestScent.x, y: bestScent.y };
+            dog.lastStrongScentTimeSec = timeSec;
+            dog.currentTarget = { x: bestScent.x, y: bestScent.y };
+            onEvent?.('KOIRA', `${dog.traits.name} löysi yöjäljelle jatkon ja jatkaa selvitystä.`, true);
+            break;
+          }
+        }
+
+        if (castElapsed >= castMaxSec) {
+          abandonNightTrailToNewSearch(dog, timeSec, hunterPos, map, rng, rawScents, onEvent);
+          break;
+        }
+
+        if (!dog.currentTarget || Math.hypot(dog.pos.x - dog.currentTarget.x, dog.pos.y - dog.currentTarget.y) < 22) {
+          const ringRadii = [95, 145, 205, 260];
+          const ringIdx = Math.min(ringRadii.length - 1, Math.floor((castElapsed / Math.max(1, castMaxSec)) * ringRadii.length));
+          const rad = ringRadii[ringIdx];
+          dog.searchAngle = (Number.isFinite(dog.searchAngle) ? dog.searchAngle : 0) + (Math.PI * 2) / 5 + rng.range(-0.25, 0.25);
+          dog.currentTarget = map.clampToWorld({
+            x: castOrigin.x + Math.cos(dog.searchAngle) * rad,
+            y: castOrigin.y + Math.sin(dog.searchAngle) * rad,
+          });
+        }
+        const widenSpeed = Math.min(
+          5.2,
+          (2.15 + dog.traits.ilmavainu * 0.55 + dog.traits.haunTehokkuus * 0.35) * props.dogSpeedMult * openSurge * fatigueFactor
+        );
+        moveDogToward(dog, dog.currentTarget, widenSpeed, dtSec, map);
+        break;
+      }
+
+      // Tarkista eteneekö yöjälki johonkin suuntaan vai pyöriikö koira paikallaan (~15-24 min)
+      const progressPos = dog.nightTrailProgressPos ?? dog.pos;
+      const distFromProgress = Math.hypot(dog.pos.x - progressPos.x, dog.pos.y - progressPos.y);
+      if (distFromProgress >= 80) {
+        const crumbs = dog.nightTrailBreadcrumbs ?? [];
+        const revisited = crumbs.some((bc) => Math.hypot(dog.pos.x - bc.x, dog.pos.y - bc.y) < 68);
+        if (!revisited) {
+          dog.nightTrailProgressPos = { ...dog.pos };
+          dog.nightTrailProgressTimeSec = timeSec;
+          crumbs.push({ ...dog.pos });
+          if (crumbs.length > 14) crumbs.shift();
+          dog.nightTrailBreadcrumbs = crumbs;
+        }
+      }
+
+      const stallTime = timeSec - (dog.nightTrailProgressTimeSec ?? timeSec);
+      const totalTrailTime = timeSec - dog.nightTrailStartTimeSec;
+      const isStillCold = !bestScent || bestScent.ageSec >= 420;
+
+      if (stallTime >= stallLimitSec || (totalTrailTime >= totalColdLimitSec && isStillCold)) {
+        if ((dog.nightTrailCastAttempts ?? 0) === 0) {
+          enterNightTrailWidenCast(dog, timeSec, onEvent);
+        } else {
+          abandonNightTrailToNewSearch(dog, timeSec, hunterPos, map, rng, rawScents, onEvent);
         }
         break;
       }
@@ -879,6 +1023,7 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
         dog.currentTarget = { x: bestScent.x, y: bestScent.y };
         dog.lastStrongScentPos = { x: bestScent.x, y: bestScent.y };
         dog.lastStrongScentTimeSec = timeSec;
+        dog.nightTrailLastAgeSec = bestScent.ageSec;
 
         // Jälkitarkka koira etenee yöjäljellä rauhallisemmin, mutta vahvahajuisella supin jäljellä vauhdikkaammin
         const isSupiNight = animalById.get(bestScent.hareId)?.profile.species === 'SUPIKOIRA';
@@ -905,13 +1050,14 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
           }
         }
       } else {
-        // Kadotti yöjäljen hetkeksi: laajenna rengasta ennen palaamista vapaaseen hakuun
+        // Kadotti yöjäljen hetkeksi: laajenna ensin hakua jatkon löytämiseksi, ennen kuin siirrytään uuteen hakuun
         const sinceLast = timeSec - dog.lastStrongScentTimeSec;
         if (sinceLast > 28 + dog.traits.sitkeys * 32) {
-          for (const ev of rawScents) {
-            dog.visitedNodeIds.add(ev.node.id);
+          if ((dog.nightTrailCastAttempts ?? 0) === 0) {
+            enterNightTrailWidenCast(dog, timeSec, onEvent);
+          } else {
+            abandonNightTrailToNewSearch(dog, timeSec, hunterPos, map, rng, rawScents, onEvent);
           }
-          transitionDogMode(dog, 'VAPAA_HAKU', timeSec, onEvent, `${dog.traits.name} jätti kylmenneen yöjäljen ja siirtyi hakuun.`);
         } else {
           dog.searchAngle += dtSec * 1.5;
           const center = dog.lastStrongScentPos ?? dog.pos;
@@ -1105,8 +1251,13 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
     case 'HUKKATYOSKENTELY': {
       dog.lossDurationSec = timeSec - dog.lossStartTimeSec;
 
-      // Hukan selvitys vaatii, että koira menee fyysisesti löydetylle (käymättömälle) jäljelle (<= 14 m) ennen ajon jatkamista
-      const qualifyingPerceived = perceived.filter((p) => p.effectiveStrength > minDetectThreshold * 1.15);
+      // Hukan selvitys vaatii, että koira menee fyysisesti löydetylle (käymättömälle) jäljelle (<= 14 m) ennen ajon jatkamista.
+      // Ei "ratkaista" ajohukkaa palaamalla yli 15 min vanhaan yön ruokailujälkeen.
+      const qualifyingPerceived = perceived.filter(
+        (p) =>
+          p.effectiveStrength > minDetectThreshold * 1.15 &&
+          (p.isFlight || p.ageSec <= 900 || !dog.activeHareId)
+      );
       let closestPerceived: DogPerceivedScent | null = null;
       let closestPerceivedDist = Infinity;
       for (const p of qualifyingPerceived) {
@@ -1274,6 +1425,77 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
   }
 }
 
+function enterNightTrailWidenCast(
+  dog: DogState,
+  timeSec: number,
+  onEvent?: (category: 'KOIRA' | 'HUKKA', msg: string, devOnly: boolean) => void
+): void {
+  dog.nightTrailCastPhase = 'WIDEN_CAST';
+  dog.nightTrailCastStartTimeSec = timeSec;
+  dog.nightTrailCastOrigin = { ...(dog.nightTrailProgressPos ?? dog.lastStrongScentPos ?? dog.pos) };
+  dog.nightTrailCastAttempts = (dog.nightTrailCastAttempts ?? 0) + 1;
+  dog.searchAngle = dog.heading;
+  dog.currentTarget = null;
+  dog.remuBurstRemainingSec = 0;
+  onEvent?.('KOIRA', `${dog.traits.name} ei päässyt yöjäljellä eteenpäin ja laajentaa hakua löytääkseen jatkon.`, true);
+}
+
+function abandonNightTrailToNewSearch(
+  dog: DogState,
+  timeSec: number,
+  hunterPos: Vec2,
+  map: WorldMap,
+  rng: SeededRandom,
+  rawScents: EvaluatedScentNode[],
+  onEvent?: (category: 'KOIRA' | 'HUKKA', msg: string, devOnly: boolean) => void
+): void {
+  const origin = dog.nightTrailCastOrigin ?? dog.nightTrailProgressPos ?? dog.lastStrongScentPos ?? dog.pos;
+  const activeZones = (dog.abandonedNightZones ?? []).filter((z) => z.untilSec > timeSec);
+  activeZones.push({ x: origin.x, y: origin.y, radiusM: 165, untilSec: timeSec + 2400 });
+  if (Math.hypot(dog.pos.x - origin.x, dog.pos.y - origin.y) > 95) {
+    activeZones.push({ x: dog.pos.x, y: dog.pos.y, radiusM: 120, untilSec: timeSec + 2400 });
+  }
+  dog.abandonedNightZones = activeZones.slice(-12);
+
+  for (const ev of rawScents) {
+    dog.visitedNodeIds.add(ev.node.id);
+  }
+
+  const nextMode: DogStateMode = dog.activeHareId ? 'HAUN_JATKAMINEN' : 'VAPAA_HAKU';
+  transitionDogMode(
+    dog,
+    nextMode,
+    timeSec,
+    onEvent,
+    `${dog.traits.name} ei löytänyt yöjäljelle jatkoa laajennuksellakaan ja aloitti uuden haun.`
+  );
+
+  // Ohjaa koira selvästi pois vanhalta umpisolmulta uuteen hakuun
+  const searchMaxR = 160 + dog.traits.haunLaajuus * 480;
+  let bestOutward: Vec2 | null = null;
+  let bestScore = -Infinity;
+  for (let i = 0; i < 10; i++) {
+    const angle = rng.angle();
+    const dist = rng.range(210, Math.max(250, Math.min(440, searchMaxR * 0.85)));
+    const cand = map.clampToWorld({
+      x: origin.x + Math.cos(angle) * dist,
+      y: origin.y + Math.sin(angle) * dist,
+    });
+    if (map.getTerrainAt(cand.x, cand.y) === 'VESI') continue;
+    const distFromHunter = Math.hypot(cand.x - hunterPos.x, cand.y - hunterPos.y);
+    const props = map.getPropertiesAt(cand.x, cand.y);
+    const inRangeBonus = distFromHunter <= searchMaxR ? 1.2 : -0.8;
+    const score = (props.coverValue + props.foodValue) * dog.traits.haunTehokkuus + inRangeBonus + rng.range(0, 0.4);
+    if (score > bestScore) {
+      bestScore = score;
+      bestOutward = cand;
+    }
+  }
+  if (bestOutward) {
+    dog.currentTarget = bestOutward;
+  }
+}
+
 function transitionDogMode(
   dog: DogState,
   newMode: DogStateMode,
@@ -1283,6 +1505,17 @@ function transitionDogMode(
 ): void {
   dog.mode = newMode;
   dog.remuBurstRemainingSec = 0;
+  if (newMode === 'YOJALJEN_SELVITYS') {
+    dog.nightTrailStartTimeSec = timeSec;
+    dog.nightTrailProgressPos = { ...dog.pos };
+    dog.nightTrailProgressTimeSec = timeSec;
+    dog.nightTrailBreadcrumbs = [{ ...dog.pos }];
+    dog.nightTrailCastPhase = 'FOLLOW';
+    dog.nightTrailCastStartTimeSec = timeSec;
+    dog.nightTrailCastOrigin = null;
+    dog.nightTrailCastAttempts = 0;
+    dog.nightTrailLastAgeSec = undefined;
+  }
   if (newMode === 'YLOSOTTO') {
     dog.lossStartTimeSec = timeSec; // käytetään ylösoton aloituksen merkkinä
     dog.barkTimerSec = 0;

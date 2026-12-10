@@ -969,6 +969,15 @@ export function translateSimText(textFi: string, lang: Language): string {
   m = /^(.+) palasi tarkempaan yöjäljen selvitykseen\.$/.exec(textFi);
   if (m) return `${m[1]} returned to closer ground-trailing on the night trail.`;
 
+  m = /^(.+) ei päässyt yöjäljellä eteenpäin ja laajentaa hakua löytääkseen jatkon\.$/.exec(textFi);
+  if (m) return `${m[1]} stalled on the cold night trail and is widening its search to find a continuation.`;
+
+  m = /^(.+) löysi yöjäljelle jatkon ja jatkaa selvitystä\.$/.exec(textFi);
+  if (m) return `${m[1]} found a continuation of the night trail and resumes trailing.`;
+
+  m = /^(.+) ei löytänyt yöjäljelle jatkoa laajennuksellakaan ja aloitti uuden haun\.$/.exec(textFi);
+  if (m) return `${m[1]} found no continuation on the widened search and started a fresh search.`;
+
   m = /^(.+) jätti kylmenneen yöjäljen ja siirtyi hakuun\.$/.exec(textFi);
   if (m) return `${m[1]} left the cold night trail and resumed searching.`;
 

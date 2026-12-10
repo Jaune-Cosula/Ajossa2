@@ -250,6 +250,16 @@ export interface DogState {
   gpsBarksInInterval: number;
   bayedAnimalId?: string | null;
   bayStartTimeSec?: number;
+  nightTrailStartTimeSec?: number;
+  nightTrailProgressPos?: Vec2 | null;
+  nightTrailProgressTimeSec?: number;
+  nightTrailBreadcrumbs?: Vec2[];
+  nightTrailCastPhase?: 'FOLLOW' | 'WIDEN_CAST';
+  nightTrailCastStartTimeSec?: number;
+  nightTrailCastOrigin?: Vec2 | null;
+  nightTrailCastAttempts?: number;
+  nightTrailLastAgeSec?: number;
+  abandonedNightZones?: { x: number; y: number; radiusM: number; untilSec: number }[];
 }
 
 export interface HunterState {
