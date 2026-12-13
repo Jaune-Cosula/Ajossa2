@@ -121,6 +121,7 @@ export function stepTrial(trial: TrialLiveState, ctx: TrialStepContext): void {
       disqualifyTrial(
         trial,
         'Väärän riistan (ketun) ajo ylitti 30 minuuttia.',
+        timeSec,
         onLog,
         onTrialFinished
       );
@@ -196,6 +197,7 @@ export function stepTrial(trial: TrialLiveState, ctx: TrialStepContext): void {
           disqualifyTrial(
             trial,
             'Koira suljettiin vakavan hakulöysyyden vuoksi (10 tappiopistettä).',
+            timeSec,
             onLog,
             onTrialFinished
           );
@@ -311,6 +313,7 @@ export function stepTrial(trial: TrialLiveState, ctx: TrialStepContext): void {
               disqualifyTrial(
                 trial,
                 'Koira suljettiin vakavan ajolöysyyden vuoksi (10 tappiopistettä).',
+                timeSec,
                 onLog,
                 onTrialFinished
               );
@@ -328,6 +331,7 @@ export function stepTrial(trial: TrialLiveState, ctx: TrialStepContext): void {
             disqualifyTrial(
               trial,
               'Koira suljettiin vakavan ajolöysyyden vuoksi (10 tappiopistettä).',
+              timeSec,
               onLog,
               onTrialFinished
             );
@@ -352,8 +356,11 @@ export function stepTrial(trial: TrialLiveState, ctx: TrialStepContext): void {
           (dog.mode === 'PALUU' && !dog.recallOrdered)
         ) {
           if (trial.currentGapSec > 0) {
-            heat.over5MinLossSec += trial.currentGapSec;
-            if (trial.currentGapSec > TRIAL_SHORT_LOSS_SEC) {
+            if (trial.currentGapSec <= TRIAL_SHORT_LOSS_SEC) {
+              heat.approvedDriveSec += trial.currentGapSec;
+              heat.shortLossesCount++;
+            } else {
+              heat.over5MinLossSec += trial.currentGapSec;
               heat.over5MinLossesCount++;
             }
             trial.currentGapSec = 0;
@@ -398,11 +405,14 @@ export function stepTrial(trial: TrialLiveState, ctx: TrialStepContext): void {
 
       // Tarkista 120 min maksimiaika
       if (heat.totalHeatElapsedSec >= TRIAL_HEAT_MAX_SEC || heat.approvedDriveSec >= TRIAL_HEAT_MAX_SEC) {
-        if (trial.currentGapSec > 0 && trial.currentGapSec <= TRIAL_SHORT_LOSS_SEC && drivingTargetHare) {
-          heat.approvedDriveSec += trial.currentGapSec;
-        } else if (trial.currentGapSec > 0) {
-          heat.over5MinLossSec += trial.currentGapSec;
-          if (trial.currentGapSec > TRIAL_SHORT_LOSS_SEC) heat.over5MinLossesCount++;
+        if (trial.currentGapSec > 0) {
+          if (trial.currentGapSec <= TRIAL_SHORT_LOSS_SEC) {
+            heat.approvedDriveSec += trial.currentGapSec;
+            if (!drivingTargetHare) heat.shortLossesCount++;
+          } else {
+            heat.over5MinLossSec += trial.currentGapSec;
+            heat.over5MinLossesCount++;
+          }
         }
         trial.currentGapSec = 0;
         trial.currentGapIsLoss = false;
@@ -460,9 +470,28 @@ export function stepTrial(trial: TrialLiveState, ctx: TrialStepContext): void {
 function disqualifyTrial(
   trial: TrialLiveState,
   reasonFi: string,
+  timeSec: number,
   onLog: (category: 'KOIRA' | 'HUKKA' | 'HAVAINTO', msgFi: string, devOnly: boolean) => void,
   onTrialFinished: () => void
 ): void {
+  const openIdx = trial.heats.findIndex((h) => h.startedAtSec !== null && h.endedAtSec === null);
+  if (openIdx >= 0) {
+    const h = trial.heats[openIdx];
+    if (trial.currentGapSec > 0) {
+      if (trial.currentGapSec <= TRIAL_SHORT_LOSS_SEC) {
+        h.approvedDriveSec += trial.currentGapSec;
+        h.shortLossesCount++;
+      } else {
+        h.over5MinLossSec += trial.currentGapSec;
+        h.over5MinLossesCount++;
+      }
+      trial.currentGapSec = 0;
+      trial.currentGapIsLoss = false;
+    }
+    h.approvedDriveSec = Math.min(TRIAL_HEAT_MAX_SEC, h.approvedDriveSec);
+    h.endedAtSec = h.endedAtSec ?? timeSec;
+    if (!h.endReasonFi) h.endReasonFi = 'Koe päätetty';
+  }
   trial.disqualified = true;
   trial.disqualificationReasonFi = reasonFi;
   trial.phase = 'SULJETTU';
@@ -494,15 +523,22 @@ export function finalizeTrialResult(
     { ...trial.heats[1] },
   ];
 
-  if ((trial.phase === 'AJO_1' || trial.phase === 'AJO_2') && !trial.disqualified) {
-    const idx: 0 | 1 = trial.phase === 'AJO_1' ? 0 : 1;
-    const h = heats[idx];
+  const openHeatIdx =
+    trial.phase === 'AJO_1'
+      ? 0
+      : trial.phase === 'AJO_2'
+      ? 1
+      : heats.findIndex((h) => h.startedAtSec !== null && h.endedAtSec === null);
+
+  if (openHeatIdx >= 0 && !trial.disqualified) {
+    const h = heats[openHeatIdx];
     if (trial.currentGapSec > 0) {
-      if (trial.currentGapSec <= TRIAL_SHORT_LOSS_SEC && trial.inApprovedDrive) {
+      if (trial.currentGapSec <= TRIAL_SHORT_LOSS_SEC) {
         h.approvedDriveSec += trial.currentGapSec;
+        h.shortLossesCount++;
       } else {
         h.over5MinLossSec += trial.currentGapSec;
-        if (trial.currentGapSec > TRIAL_SHORT_LOSS_SEC) h.over5MinLossesCount++;
+        h.over5MinLossesCount++;
       }
     }
     h.approvedDriveSec = Math.min(TRIAL_HEAT_MAX_SEC, h.approvedDriveSec);
@@ -548,7 +584,7 @@ export function finalizeTrialResult(
   const barksPerMin = totalApprovedDriveMin > 0 ? totalHeatBarks / avgDriveMinTotal : 0;
   const densityScore =
     totalApprovedDriveMin === 0
-      ? 0.45
+      ? 0.0
       : barksPerMin >= 26
       ? 1.0
       : barksPerMin >= 16
@@ -557,7 +593,12 @@ export function finalizeTrialResult(
       ? 0.68
       : 0.45;
   const haukkuRaw = 1.5 + (kuuluvuus * 0.38 + sointu * 0.24 + kertovuus * 0.20 + densityScore * 0.18) * 8.5;
-  const haukkuPoints = totalApprovedDriveMin === 0 ? Math.min(6, clampScore(haukkuRaw, 1, 10)) : clampScore(haukkuRaw, 1, 10);
+  const haukkuPoints =
+    totalApprovedDriveMin === 0
+      ? dog.barksTotal === 0 && totalHeatBarks === 0
+        ? 1
+        : clampScore(1 + Math.min(2, (dog.barksTotal / 30) * 1.4 + kuuluvuus * 0.6), 1, 3)
+      : clampScore(haukkuRaw, 1, 10);
 
   // 3. Ominaisuus: Ajotaito (1..10)
   const totalOver5 = heats[0].over5MinLossesCount + heats[1].over5MinLossesCount;

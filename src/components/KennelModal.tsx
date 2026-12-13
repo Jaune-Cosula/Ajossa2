@@ -23,9 +23,11 @@ import {
   KennelState,
 } from '../sim/kennel';
 import {
+  DogCollisionInfo,
   exportCareerToFile,
   exportDogToFile,
   exportKennelToFile,
+  findDogCollisions,
   mergeImportedDogs,
   parseSaveFileText,
   SavedSession,
@@ -80,6 +82,12 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
   const [editingName, setEditingName] = useState<boolean>(false);
   const [renameDraft, setRenameDraft] = useState<string>('');
   const [fileFeedback, setFileFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pendingDogImport, setPendingDogImport] = useState<{
+    kind: 'DOG' | 'KENNEL';
+    dogs: KennelDog[];
+    preferredSelectId?: string;
+    collisions: DogCollisionInfo[];
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const inspectedDog: KennelDog =
     kennel.dogs.find((d) => d.id === inspectedId) ?? kennel.dogs[0];
@@ -146,6 +154,37 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
     }
   };
 
+  const applyDogImport = (
+    kind: 'DOG' | 'KENNEL',
+    dogs: KennelDog[],
+    preferredSelectId: string | undefined,
+    policy: 'OVERWRITE' | 'KEEP_BOTH'
+  ) => {
+    const res = mergeImportedDogs(kennel, dogs, preferredSelectId, policy);
+    onUpdateKennel(res.nextKennel);
+    setInspectedId(res.importedSelectedId);
+    setPendingDogImport(null);
+    if (kind === 'DOG') {
+      setFileFeedback({
+        ok: true,
+        text: t.importedDogNotice(dogs[0].traits.name, dogs[0].huntsCount, res.updatedCount > 0),
+      });
+    } else {
+      setFileFeedback({
+        ok: true,
+        text: t.importedKennelNotice(res.addedCount, res.updatedCount),
+      });
+    }
+  };
+
+  const describeDogForCollision = (dog: KennelDog) => {
+    const latest = dog.history[0];
+    const latestDate = latest
+      ? formatDateLoc(latest.createdAtMs, lang, latest.careerDateText, latest.careerSeason)
+      : '';
+    return t.importDogStatsShort(dog.traits.name, dog.huntsCount, latestDate);
+  };
+
   const handleFilePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -158,21 +197,31 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
         return;
       }
       if (parsed.kind === 'DOG') {
-        const res = mergeImportedDogs(kennel, [parsed.dog], parsed.dog.id);
-        onUpdateKennel(res.nextKennel);
-        setInspectedId(parsed.dog.id);
-        setFileFeedback({
-          ok: true,
-          text: t.importedDogNotice(parsed.dog.traits.name, parsed.dog.huntsCount, res.updatedCount > 0),
-        });
+        const collisions = findDogCollisions(kennel, [parsed.dog]);
+        if (collisions.length > 0) {
+          setPendingDogImport({
+            kind: 'DOG',
+            dogs: [parsed.dog],
+            preferredSelectId: parsed.dog.id,
+            collisions,
+          });
+          setFileFeedback(null);
+          return;
+        }
+        applyDogImport('DOG', [parsed.dog], parsed.dog.id, 'OVERWRITE');
       } else if (parsed.kind === 'KENNEL') {
-        const res = mergeImportedDogs(kennel, parsed.kennel.dogs, parsed.kennel.selectedDogId);
-        onUpdateKennel(res.nextKennel);
-        setInspectedId(res.nextKennel.selectedDogId);
-        setFileFeedback({
-          ok: true,
-          text: t.importedKennelNotice(res.addedCount, res.updatedCount),
-        });
+        const collisions = findDogCollisions(kennel, parsed.kennel.dogs);
+        if (collisions.length > 0) {
+          setPendingDogImport({
+            kind: 'KENNEL',
+            dogs: parsed.kennel.dogs,
+            preferredSelectId: parsed.kennel.selectedDogId,
+            collisions,
+          });
+          setFileFeedback(null);
+          return;
+        }
+        applyDogImport('KENNEL', parsed.kennel.dogs, parsed.kennel.selectedDogId, 'OVERWRITE');
       } else if (parsed.kind === 'SESSION') {
         if (onImportSession) {
           onImportSession(parsed.session, parsed.activeDog);
@@ -370,6 +419,54 @@ export const KennelBoard: React.FC<KennelBoardProps> = ({
               </button>
             )}
           </div>
+          {pendingDogImport && (
+            <div className="rounded-md border border-[#D97706]/50 bg-[#FFFBEB] p-2.5 text-[11px] text-[#78350F] space-y-2">
+              <div className="font-semibold">{t.importCollisionTitle}</div>
+              <p className="leading-snug">
+                {t.importCollisionDesc(
+                  describeDogForCollision(pendingDogImport.collisions[0].existing),
+                  describeDogForCollision(pendingDogImport.collisions[0].imported)
+                )}
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    applyDogImport(
+                      pendingDogImport.kind,
+                      pendingDogImport.dogs,
+                      pendingDogImport.preferredSelectId,
+                      'OVERWRITE'
+                    )
+                  }
+                  className="rounded border border-[#D97706]/50 bg-white px-2 py-1 font-semibold text-[#92400E] hover:bg-[#FEF3C7]"
+                >
+                  {t.importCollisionOverwriteBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    applyDogImport(
+                      pendingDogImport.kind,
+                      pendingDogImport.dogs,
+                      pendingDogImport.preferredSelectId,
+                      'KEEP_BOTH'
+                    )
+                  }
+                  className="rounded bg-[#2F5233] px-2 py-1 font-semibold text-white hover:bg-[#254229]"
+                >
+                  {t.importCollisionKeepBothBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingDogImport(null)}
+                  className="rounded px-2 py-1 font-medium text-[#5A655E] hover:bg-black/5"
+                >
+                  {t.importCollisionCancelBtn}
+                </button>
+              </div>
+            </div>
+          )}
           {fileFeedback && (
             <div
               className={`rounded-md border px-2.5 py-1.5 text-[11px] font-medium ${

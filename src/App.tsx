@@ -58,11 +58,14 @@ import {
 import { AudioCallbacks, DEFAULT_SIM_PARAMS, SimulationEngine } from './sim/engine';
 import { KennelState, loadKennel, recordHuntDayForKennelDog, saveKennel } from './sim/kennel';
 import {
+  DogCollisionInfo,
   exportSessionToFile,
+  findDogCollisions,
   mergeImportedDogs,
   parseSaveFileText,
   SavedSession,
 } from './sim/saveFiles';
+import { loadActiveSession, saveActiveSession } from './sim/sessionStorage';
 import { WORLD_SIZE_M } from './sim/terrain';
 import { computeTrialLoosenessPenalties } from './sim/trial';
 import {
@@ -86,7 +89,6 @@ type MapToolMode = 'LIIKU' | 'PASSI' | 'MERKINTA';
 
 const SPEED_OPTIONS: TimeSpeedOption[] = [0, 1, 2, 5, 10, 20];
 const FIXED_SIM_DT = 0.5; // sekuntia simulaatioaikaa per fysiikka-askel
-const SESSION_STORAGE_KEY = 'ajossa_active_session_v1';
 const AUTOSHOOT_PREF_KEY = 'ajossa_autoshoot_v1';
 
 function loadInitialAutoShoot(): boolean {
@@ -137,6 +139,14 @@ export default function App() {
   const [lastInspection, setLastInspection] = useState<TrackInspectionResult | null>(null);
   const [lastShotBanner, setLastShotBanner] = useState<ShotRecord | null>(null);
   const [importFeedback, setImportFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [saveErrorBanner, setSaveErrorBanner] = useState<string | null>(null);
+  const [pendingImportCollision, setPendingImportCollision] = useState<{
+    kind: 'DOG' | 'KENNEL' | 'SESSION';
+    dogs: KennelDog[];
+    preferredSelectId?: string;
+    session?: SavedSession;
+    collisions: DogCollisionInfo[];
+  } | null>(null);
   const [hoverInfo, setHoverInfo] = useState<{
     terrainFi: string;
     elevM: number;
@@ -153,6 +163,12 @@ export default function App() {
   const soundRef = useRef<SoundEngine | null>(null);
   const rendererRef = useRef<MapRenderer | null>(null);
   const engineRef = useRef<SimulationEngine | null>(null);
+  const userStartedHuntRef = useRef<boolean>(false);
+  const saveInFlightRef = useRef<boolean>(false);
+  const pendingSaveQueuedRef = useRef<boolean>(false);
+  const hoverPointerRef = useRef<{ clientX: number; clientY: number } | null>(null);
+  const hoverRafRef = useRef<number>(0);
+  const lastHoverKeyRef = useRef<string>('');
 
   const cameraRef = useRef<CameraState>({
     centerX: 1500,
@@ -374,19 +390,45 @@ export default function App() {
     };
   }, []);
 
+  const persistSessionPayload = useCallback(async (payload: SavedSession) => {
+    if (saveInFlightRef.current) {
+      pendingSaveQueuedRef.current = true;
+      return;
+    }
+    saveInFlightRef.current = true;
+    try {
+      const res = await saveActiveSession(payload);
+      if (res.ok) {
+        setSaveErrorBanner(null);
+      } else {
+        setSaveErrorBanner(t.saveSessionErrorNotice);
+      }
+    } finally {
+      saveInFlightRef.current = false;
+      if (pendingSaveQueuedRef.current) {
+        pendingSaveQueuedRef.current = false;
+        const latestEngine = engineRef.current;
+        if (latestEngine && hasActiveHuntRef.current) {
+          void persistSessionPayload(buildSavedSession(latestEngine));
+        }
+      }
+    }
+  }, [buildSavedSession, t.saveSessionErrorNotice]);
+
   const saveSession = useCallback(() => {
     const engine = engineRef.current;
     if (!engine || !hasActiveHuntRef.current) return;
     try {
       const payload = buildSavedSession(engine);
-      window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
+      void persistSessionPayload(payload);
     } catch {
-      // Sivuuta tallennusvirheet (esim. täysi selaimen tallennustila)
+      setSaveErrorBanner(t.saveSessionErrorNotice);
     }
-  }, [buildSavedSession]);
+  }, [buildSavedSession, persistSessionPayload, t.saveSessionErrorNotice]);
 
   const restoreSavedSession = useCallback(
     (parsed: SavedSession, activeDog?: KennelDog) => {
+      userStartedHuntRef.current = true;
       if (!soundRef.current) {
         soundRef.current = new SoundEngine();
       }
@@ -473,13 +515,9 @@ export default function App() {
       setShowKennelModal(false);
       sound.updateAmbience(eng.weather.windSpeedMs, eng.weather.rainIntensity);
       setTick((t) => t + 1);
-      try {
-        window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(parsed));
-      } catch {
-        // Sivuuta tallennusvirhe
-      }
+      void persistSessionPayload(parsed);
     },
-    [buildAudioCallbacks, handlePlayStyleChange, updateCareer, updateSingleKennel]
+    [buildAudioCallbacks, handlePlayStyleChange, persistSessionPayload, updateCareer, updateSingleKennel]
   );
 
   const handleExportHuntFile = useCallback(() => {
@@ -494,6 +532,66 @@ export default function App() {
     exportSessionToFile(payload, activeDog);
   }, [buildSavedSession]);
 
+  const applyPendingImport = useCallback(
+    (policy: 'OVERWRITE' | 'KEEP_BOTH') => {
+      if (!pendingImportCollision) return;
+      const { kind, dogs, preferredSelectId, session } = pendingImportCollision;
+      if (kind === 'SESSION' && session) {
+        let activeDogToUse = dogs[0];
+        let nextSession = session;
+        if (policy === 'KEEP_BOTH' && activeDogToUse) {
+          const baseKennel =
+            (session.playStyle === 'CAREER' ? careerRef.current.kennel : singleKennelRef.current);
+          const res = mergeImportedDogs(baseKennel, [activeDogToUse], activeDogToUse.id, 'KEEP_BOTH');
+          const clonedDog = res.nextKennel.dogs.find((d) => d.id === res.importedSelectedId) ?? activeDogToUse;
+          activeDogToUse = clonedDog;
+          nextSession = {
+            ...session,
+            activeHuntDogId: clonedDog.id,
+            engineSnapshot: {
+              ...session.engineSnapshot,
+              dog: {
+                ...session.engineSnapshot.dog,
+                traits: {
+                  ...session.engineSnapshot.dog.traits,
+                  id: clonedDog.id,
+                },
+              },
+            },
+          };
+        }
+        setPendingImportCollision(null);
+        restoreSavedSession(nextSession, activeDogToUse);
+        setImportFeedback({
+          ok: true,
+          text: t.importedSessionNotice(
+            nextSession.engineSnapshot.dog.traits.name,
+            formatClockTime(nextSession.engineSnapshot.timeSec)
+          ),
+        });
+        return;
+      }
+
+      const baseKennel =
+        playStyleRef.current === 'CAREER' ? careerRef.current.kennel : singleKennelRef.current;
+      const res = mergeImportedDogs(baseKennel, dogs, preferredSelectId, policy);
+      updateActiveKennel(res.nextKennel);
+      setPendingImportCollision(null);
+      if (kind === 'DOG') {
+        setImportFeedback({
+          ok: true,
+          text: t.importedDogNotice(dogs[0].traits.name, dogs[0].huntsCount, res.updatedCount > 0),
+        });
+      } else {
+        setImportFeedback({
+          ok: true,
+          text: t.importedKennelNotice(res.addedCount, res.updatedCount),
+        });
+      }
+    },
+    [pendingImportCollision, restoreSavedSession, t, updateActiveKennel]
+  );
+
   const handleImportFile = useCallback(
     async (file: File) => {
       try {
@@ -506,6 +604,16 @@ export default function App() {
         if (parsed.kind === 'DOG') {
           const baseKennel =
             playStyleRef.current === 'CAREER' ? careerRef.current.kennel : singleKennelRef.current;
+          const collisions = findDogCollisions(baseKennel, [parsed.dog]);
+          if (collisions.length > 0) {
+            setPendingImportCollision({
+              kind: 'DOG',
+              dogs: [parsed.dog],
+              preferredSelectId: parsed.dog.id,
+              collisions,
+            });
+            return;
+          }
           const res = mergeImportedDogs(baseKennel, [parsed.dog], parsed.dog.id);
           updateActiveKennel(res.nextKennel);
           setImportFeedback({
@@ -515,6 +623,16 @@ export default function App() {
         } else if (parsed.kind === 'KENNEL') {
           const baseKennel =
             playStyleRef.current === 'CAREER' ? careerRef.current.kennel : singleKennelRef.current;
+          const collisions = findDogCollisions(baseKennel, parsed.kennel.dogs);
+          if (collisions.length > 0) {
+            setPendingImportCollision({
+              kind: 'KENNEL',
+              dogs: parsed.kennel.dogs,
+              preferredSelectId: parsed.kennel.selectedDogId,
+              collisions,
+            });
+            return;
+          }
           const res = mergeImportedDogs(
             baseKennel,
             parsed.kennel.dogs,
@@ -536,6 +654,21 @@ export default function App() {
             ),
           });
         } else if (parsed.kind === 'SESSION') {
+          if (parsed.activeDog) {
+            const targetKennel =
+              parsed.session.playStyle === 'CAREER' ? careerRef.current.kennel : singleKennelRef.current;
+            const collisions = findDogCollisions(targetKennel, [parsed.activeDog]);
+            if (collisions.length > 0) {
+              setPendingImportCollision({
+                kind: 'SESSION',
+                dogs: [parsed.activeDog],
+                preferredSelectId: parsed.activeDog.id,
+                session: parsed.session,
+                collisions,
+              });
+              return;
+            }
+          }
           restoreSavedSession(parsed.session, parsed.activeDog);
           setImportFeedback({
             ok: true,
@@ -559,7 +692,8 @@ export default function App() {
       simParams: SimulationParams,
       dogTraits: DogTraits,
       mapId: MapPresetId = 'salokangas',
-      mode: HuntMode = 'METSASTYS'
+      mode: HuntMode = 'METSASTYS',
+      skipNightPhase = false
     ) => {
       if (!soundRef.current) {
         soundRef.current = new SoundEngine();
@@ -575,7 +709,7 @@ export default function App() {
         simParams,
         dogTraits,
         buildAudioCallbacks(sound),
-        false,
+        skipNightPhase,
         mapId,
         mode
       );
@@ -596,7 +730,8 @@ export default function App() {
     [buildAudioCallbacks]
   );
 
-  // Palauta kesken jäänyt jahti automaattisesti sivun uudelleenlatauksen tai välilehden heräämisen jälkeen
+  // Palauta kesken jäänyt jahti automaattisesti IndexedDB:stä (tai vanhasta localStorage-tallennuksesta);
+  // vältetään turha yösimulaation ajo käynnistyksessä ennen kuin käyttäjä aloittaa jahdin.
   useEffect(() => {
     if (!soundRef.current) {
       soundRef.current = new SoundEngine();
@@ -605,42 +740,15 @@ export default function App() {
       rendererRef.current = new MapRenderer();
     }
 
-    let restored = false;
-    try {
-      const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as SavedSession;
-        const maxAgeMs = 12 * 3600 * 1000;
-        if (
-          parsed &&
-          parsed.version === 1 &&
-          parsed.engineSnapshot &&
-          Date.now() - parsed.savedAtMs < maxAgeMs
-        ) {
-          restoreSavedSession(parsed);
-          restored = true;
-        }
-      }
-    } catch {
-      try {
-        window.localStorage.removeItem(SESSION_STORAGE_KEY);
-      } catch {
-        // Ei toimenpiteitä
-      }
-    }
+    let cancelled = false;
+    void loadActiveSession().then(({ session }) => {
+      if (cancelled || userStartedHuntRef.current || !session) return;
+      restoreSavedSession(session);
+    });
 
-    if (!restored) {
-      const initKennel =
-        playStyleRef.current === 'CAREER' ? careerRef.current.kennel : singleKennelRef.current;
-      const initialDog =
-        initKennel.dogs.find((d) => d.id === initKennel.selectedDogId) ?? initKennel.dogs[0];
-      activeHuntDogIdRef.current = initialDog.id;
-      const initSeed =
-        playStyleRef.current === 'CAREER' ? careerRef.current.currentWeekSeed : seed;
-      const initWeather =
-        playStyleRef.current === 'CAREER' ? careerRef.current.currentWeekWeather : selectedWeather;
-      createNewEngine(initSeed, initWeather, params, initialDog.traits, selectedMapId);
-    }
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -750,7 +858,7 @@ export default function App() {
       }
 
       saveTimer += frameDt;
-      if (saveTimer >= 3.0) {
+      if (saveTimer >= 30.0) {
         saveTimer = 0;
         saveSession();
       }
@@ -761,6 +869,14 @@ export default function App() {
     rafId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(rafId);
   }, [showStartModal, saveSession, finalizeHuntDayInKennel]);
+
+  useEffect(() => {
+    return () => {
+      if (hoverRafRef.current) {
+        cancelAnimationFrame(hoverRafRef.current);
+      }
+    };
+  }, []);
 
   const screenToWorld = (clientX: number, clientY: number): Vec2 | null => {
     const canvas = canvasRef.current;
@@ -788,37 +904,51 @@ export default function App() {
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const engine = engineRef.current;
-    if (engine) {
-      const worldPt = screenToWorld(e.clientX, e.clientY);
+    if (dragRef.current.active) {
+      const dx = e.clientX - dragRef.current.startX;
+      const dy = e.clientY - dragRef.current.startY;
+      if (Math.hypot(dx, dy) > 5) {
+        dragRef.current.moved = true;
+      }
+      if (dragRef.current.moved) {
+        const cam = cameraRef.current;
+        cam.centerX = Math.max(0, Math.min(WORLD_SIZE_M, dragRef.current.camStartX - dx / cam.pxPerMeter));
+        cam.centerY = Math.max(0, Math.min(WORLD_SIZE_M, dragRef.current.camStartY - dy / cam.pxPerMeter));
+        return;
+      }
+    }
+
+    hoverPointerRef.current = { clientX: e.clientX, clientY: e.clientY };
+    if (hoverRafRef.current) return;
+
+    hoverRafRef.current = requestAnimationFrame(() => {
+      hoverRafRef.current = 0;
+      const ptr = hoverPointerRef.current;
+      const engine = engineRef.current;
+      if (!ptr || !engine) return;
+      const worldPt = screenToWorld(ptr.clientX, ptr.clientY);
       if (worldPt && worldPt.x >= 0 && worldPt.x <= WORLD_SIZE_M && worldPt.y >= 0 && worldPt.y <= WORLD_SIZE_M) {
+        const rx = Math.round(worldPt.x);
+        const ry = Math.round(worldPt.y);
+        const key = `${rx}:${ry}:${mapTool}`;
+        if (lastHoverKeyRef.current === key) return;
+        lastHoverKeyRef.current = key;
         const assessment = engine.map.assessTerrainSpot(worldPt);
         setHoverInfo({
           terrainFi: assessment.terrainNameFi,
           elevM: assessment.elevationM,
-          x: Math.round(worldPt.x),
-          y: Math.round(worldPt.y),
+          x: rx,
+          y: ry,
           assessment,
         });
         passPreviewRef.current =
           mapTool === 'PASSI' ? { pos: worldPt, visibilityRangeM: assessment.visibilityRangeM } : null;
-      } else {
+      } else if (lastHoverKeyRef.current !== '') {
+        lastHoverKeyRef.current = '';
         setHoverInfo(null);
         passPreviewRef.current = null;
       }
-    }
-
-    if (!dragRef.current.active) return;
-    const dx = e.clientX - dragRef.current.startX;
-    const dy = e.clientY - dragRef.current.startY;
-    if (Math.hypot(dx, dy) > 5) {
-      dragRef.current.moved = true;
-    }
-    if (dragRef.current.moved) {
-      const cam = cameraRef.current;
-      cam.centerX = Math.max(0, Math.min(WORLD_SIZE_M, dragRef.current.camStartX - dx / cam.pxPerMeter));
-      cam.centerY = Math.max(0, Math.min(WORLD_SIZE_M, dragRef.current.camStartY - dy / cam.pxPerMeter));
-    }
+    });
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -882,6 +1012,7 @@ export default function App() {
   };
 
   const handleStartGame = () => {
+    userStartedHuntRef.current = true;
     soundRef.current?.init();
     const isCareer = playStyleRef.current === 'CAREER';
     const curCareer = careerRef.current;
@@ -946,6 +1077,14 @@ export default function App() {
   };
 
   const handleLoadScenario = (id: TestScenarioId) => {
+    userStartedHuntRef.current = true;
+    if (!engineRef.current) {
+      const curKennel =
+        playStyleRef.current === 'CAREER' ? careerRef.current.kennel : singleKennelRef.current;
+      const selectedKennelDog =
+        curKennel.dogs.find((d) => d.id === curKennel.selectedDogId) ?? curKennel.dogs[0];
+      createNewEngine(seed, selectedWeather, params, selectedKennelDog.traits, selectedMapId, 'METSASTYS', true);
+    }
     const engine = engineRef.current;
     if (!engine) return;
     soundRef.current?.init();
@@ -1186,22 +1325,23 @@ export default function App() {
             <span>{t.devModeBtn}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (!engine) return;
-              engine.endDay();
-              finalizeHuntDayInKennel(engine);
-              setSpeed(0);
-              speedRef.current = 0;
-              setShowSummaryModal(true);
-              showSummaryRef.current = true;
-              saveSession();
-            }}
-            className="rounded-lg bg-[#28312B] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1A201C] whitespace-nowrap shrink-0"
-          >
-            {isTrial ? t.endTrialBtn : t.endDayBtn}
-          </button>
+          {engine && (
+            <button
+              type="button"
+              onClick={() => {
+                engine.endDay();
+                finalizeHuntDayInKennel(engine);
+                setSpeed(0);
+                speedRef.current = 0;
+                setShowSummaryModal(true);
+                showSummaryRef.current = true;
+                saveSession();
+              }}
+              className="rounded-lg bg-[#28312B] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1A201C] whitespace-nowrap shrink-0"
+            >
+              {isTrial ? t.endTrialBtn : t.endDayBtn}
+            </button>
+          )}
         </div>
       </header>
 
@@ -1217,6 +1357,7 @@ export default function App() {
             onPointerLeave={() => {
               dragRef.current.active = false;
               passPreviewRef.current = null;
+              lastHoverKeyRef.current = '';
               setHoverInfo(null);
             }}
             onWheel={handleWheel}
@@ -1348,6 +1489,20 @@ export default function App() {
                   {t.recallDogBtn}
                 </button>
               </div>
+            </div>
+          )}
+
+          {saveErrorBanner && (
+            <div className="absolute bottom-4 left-4 z-20 flex max-w-md items-start justify-between gap-3 rounded-lg border border-[#DC2626]/45 bg-[#FEF2F2] px-3.5 py-2.5 text-xs text-[#991B1B] shadow-md">
+              <span className="font-medium leading-relaxed">{saveErrorBanner}</span>
+              <button
+                type="button"
+                onClick={() => setSaveErrorBanner(null)}
+                className="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100"
+                title={t.closeBtn}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
           )}
 
@@ -1621,7 +1776,7 @@ export default function App() {
                     <div>
                       <div className="text-[#5A655E]">{t.dogDistanceTraveled}</div>
                       <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[#1A201C]">
-                        {engine ? (engine.getDaySummary().dogDistanceM / 1000).toFixed(2) : '0.00'} km
+                        {engine ? (engine.getLiveMetrics().dogDistanceM / 1000).toFixed(2) : '0.00'} km
                       </div>
                       <div className="text-[11px] text-[#66726A]">
                         {t.hunterDistance(hunter ? (hunter.totalDistanceM / 1000).toFixed(2) : '0.00')}
@@ -1631,17 +1786,17 @@ export default function App() {
                     <div>
                       <div className="text-[#5A655E]">{t.barkingDriveMinutes}</div>
                       <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[#2F5233]">
-                        {engine ? formatDurationLoc(engine.getDaySummary().barkingDriveTimeSec, lang) : '0 min'}
+                        {engine ? formatDurationLoc(engine.getLiveMetrics().barkingDriveTimeSec, lang) : '0 min'}
                       </div>
                       <div className="text-[11px] text-[#66726A]">
-                        {t.jumpsCountSub(engine ? engine.getDaySummary().jumpsCount : 0)}
+                        {t.jumpsCountSub(engine ? engine.getLiveMetrics().jumpsCount : 0)}
                       </div>
                     </div>
 
                     <div>
                       <div className="text-[#5A655E]">{t.dogBarksTotal}</div>
                       <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[#1A201C]">
-                        {t.barksUnit(engine ? engine.getDaySummary().totalBarks : 0)}
+                        {t.barksUnit(dog ? dog.barksTotal : 0)}
                       </div>
                       <div className="text-[11px] text-[#66726A]">
                         {t.accumulatedBarkTime}
@@ -1978,6 +2133,61 @@ export default function App() {
       )}
 
       {showGuideModal && <GuideModal onClose={() => setShowGuideModal(false)} />}
+
+      {pendingImportCollision && (() => {
+        const firstCol = pendingImportCollision.collisions[0];
+        const formatShort = (d: KennelDog) => {
+          const latest = d.history[0];
+          let latestStr = '';
+          if (latest) {
+            if (latest.careerDateText) {
+              latestStr = latest.careerDateText;
+            } else {
+              try {
+                latestStr = new Date(latest.createdAtMs).toLocaleDateString(lang === 'en' ? 'en-US' : 'fi-FI');
+              } catch {
+                latestStr = '';
+              }
+            }
+          }
+          return t.importDogStatsShort(d.traits.name, d.huntsCount, latestStr);
+        };
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#141A16]/65 p-4 backdrop-blur-xs">
+            <div className="w-full max-w-md rounded-xl border border-[#D4D9D2] bg-[#FAFBF9] p-5 shadow-xl space-y-3">
+              <h3 className="font-display text-base font-bold text-[#1A201C]">
+                {t.importCollisionTitle}
+              </h3>
+              <p className="text-xs leading-relaxed text-[#434D46]">
+                {t.importCollisionDesc(formatShort(firstCol.existing), formatShort(firstCol.imported))}
+              </p>
+              <div className="flex flex-wrap justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPendingImportCollision(null)}
+                  className="rounded-lg border border-[#D4D9D2] bg-white px-3.5 py-2 text-xs font-semibold text-[#28312B] hover:bg-[#F2F4F0]"
+                >
+                  {t.importCollisionCancelBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyPendingImport('OVERWRITE')}
+                  className="rounded-lg border border-[#D97706]/60 bg-[#FFFBEB] px-3.5 py-2 text-xs font-semibold text-[#92400E] hover:bg-[#FEF3C7]"
+                >
+                  {t.importCollisionOverwriteBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyPendingImport('KEEP_BOTH')}
+                  className="rounded-lg bg-[#2F5233] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#254229]"
+                >
+                  {t.importCollisionKeepBothBtn}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

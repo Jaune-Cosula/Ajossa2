@@ -75,6 +75,13 @@ interface TranslationDict {
   importedSessionNotice: (dogName: string, clock: string) => string;
   importedCareerNotice: (season: number, dateStr: string, dogsCount: number) => string;
   importInvalidFileError: string;
+  saveSessionErrorNotice: string;
+  importCollisionTitle: string;
+  importCollisionDesc: (existingInfo: string, importedInfo: string) => string;
+  importCollisionOverwriteBtn: string;
+  importCollisionKeepBothBtn: string;
+  importCollisionCancelBtn: string;
+  importDogStatsShort: (name: string, hunts: number, latestDate: string) => string;
 
   // Career Mode (Uramoodi)
   playStyleLabel: string;
@@ -385,6 +392,15 @@ const FI_DICT: TranslationDict = {
   importedCareerNotice: (season, dateStr, dogsCount) =>
     `Uramoodi ladattu (Kausi ${season}, ${dateStr}, ${dogsCount} koiraa).`,
   importInvalidFileError: 'Tiedostoa ei tunnistettu Ajossa-tallennustiedostoksi.',
+  saveSessionErrorNotice: 'Automaattitallennus epäonnistui (selaimen tallennustila voi olla täynnä tai estetty). Suosittelemme tallentamaan jahdin tai koiran tiedostoon.',
+  importCollisionTitle: 'Samalla tunnuksella oleva koira löytyy jo tarhasta',
+  importCollisionDesc: (existingInfo, importedInfo) =>
+    `Nykyinen tarhassa: ${existingInfo}. Tuotava tiedosto: ${importedInfo}. Haluatko päivittää nykyisen koiran vai tuoda sen uutena kopiona?`,
+  importCollisionOverwriteBtn: 'Päivitä nykyinen',
+  importCollisionKeepBothBtn: 'Tuo uutena kopiona',
+  importCollisionCancelBtn: 'Peruuta',
+  importDogStatsShort: (name, hunts, latestDate) =>
+    latestDate ? `${name} (${hunts} jahtia, viimeisin ${latestDate})` : `${name} (${hunts} jahtia)`,
 
   playStyleLabel: 'Pelimuoto',
   playStyleSingle: 'Yksittäinen jahti',
@@ -696,6 +712,15 @@ const EN_DICT: TranslationDict = {
   importedCareerNotice: (season, dateStr, dogsCount) =>
     `Career loaded (Season ${season}, ${dateStr}, ${dogsCount} hounds).`,
   importInvalidFileError: 'File could not be recognized as an Ajossa save file.',
+  saveSessionErrorNotice: 'Autosave failed (browser storage may be full or restricted). Consider exporting your hunt or hound to a file.',
+  importCollisionTitle: 'A hound with the same ID already exists in your kennel',
+  importCollisionDesc: (existingInfo, importedInfo) =>
+    `Current in kennel: ${existingInfo}. Imported file: ${importedInfo}. Do you want to update the existing hound or import as a separate copy?`,
+  importCollisionOverwriteBtn: 'Update existing',
+  importCollisionKeepBothBtn: 'Import as new copy',
+  importCollisionCancelBtn: 'Cancel',
+  importDogStatsShort: (name, hunts, latestDate) =>
+    latestDate ? `${name} (${hunts} hunts, latest ${latestDate})` : `${name} (${hunts} hunts)`,
 
   playStyleLabel: 'Game Mode',
   playStyleSingle: 'Single Hunt',

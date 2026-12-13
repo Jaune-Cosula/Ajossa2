@@ -221,6 +221,8 @@ export class SimulationEngine {
     this.inspections = [];
     this.logs = [];
     this.activeEncounter = null;
+    this.autoSlowdownRequested = false;
+    this.lastAutoShotRecord = null;
     this.shotRecords = [];
     this.isDayEnded = false;
     this.mode = 'METSASTYS';
@@ -448,9 +450,7 @@ export class SimulationEngine {
         if (distToHunter <= 14) {
           h.isHarvested = true;
           h.harvestedAtSec = this.timeSec;
-          h.dogVerifiedHarvest =
-            this.dog.mode === 'KYTKETTYNA' ||
-            Math.hypot(this.dog.pos.x - h.pos.x, this.dog.pos.y - h.pos.y) <= 30;
+          h.dogVerifiedHarvest = this.dog.mode === 'KYTKETTYNA';
           this.stats.harvestedCount++;
           const spGenFi =
             h.profile.species === 'KETTU'
@@ -1032,9 +1032,8 @@ export class SimulationEngine {
       hare.harvestedAtSec = this.timeSec;
       hare.speedMs = 0;
       this.stats.harvestedCount++;
-      if (this.dog.mode === 'KYTKETTYNA' || Math.hypot(this.dog.pos.x - hare.pos.x, this.dog.pos.y - hare.pos.y) <= 16) {
-        hare.dogVerifiedHarvest = true;
-      }
+      hare.dogVerifiedHarvest = this.dog.mode === 'KYTKETTYNA';
+      this.checkDogHarvestRecovery();
       messageFi = `Puhdas kaato (${speciesLowerFi}, ${Math.round(dist)} m)! Saalis jäi paikalleen.`;
     } else if (outcome === 'HAAVAKKO') {
       if (!hare.isWounded) {
@@ -1351,6 +1350,30 @@ export class SimulationEngine {
   endDay(): void {
     this.isDayEnded = true;
     if (this.mode === 'AJOKOE' && this.trial && this.trial.phase !== 'SULJETTU' && this.trial.phase !== 'VALMIS') {
+      const openHeatIdx =
+        this.trial.phase === 'AJO_1'
+          ? 0
+          : this.trial.phase === 'AJO_2'
+          ? 1
+          : this.trial.heats.findIndex((h) => h.startedAtSec !== null && h.endedAtSec === null);
+      if (openHeatIdx >= 0) {
+        const h = this.trial.heats[openHeatIdx];
+        if (this.trial.currentGapSec > 0) {
+          if (this.trial.currentGapSec <= 5 * 60) {
+            h.approvedDriveSec += this.trial.currentGapSec;
+            h.shortLossesCount++;
+          } else {
+            h.over5MinLossSec += this.trial.currentGapSec;
+            h.over5MinLossesCount++;
+          }
+          this.trial.currentGapSec = 0;
+          this.trial.currentGapIsLoss = false;
+        }
+        this.trial.inApprovedDrive = false;
+        h.approvedDriveSec = Math.min(120 * 60, h.approvedDriveSec);
+        h.endedAtSec = h.endedAtSec ?? this.timeSec;
+        if (!h.endReasonFi) h.endReasonFi = 'Koe päätetty';
+      }
       this.trial.phase = 'VALMIS';
       this.addLog('METSASTAJA', 'Päätit ajokokeen ja tuomarit kokosivat koepöytäkirjan.', false);
     } else {
@@ -1500,6 +1523,14 @@ export class SimulationEngine {
       dogFinalFatigue: this.dog.fatigue,
       totalBarks: this.dog.barksTotal,
       trialResult: this.getTrialResult(),
+    };
+  }
+
+  getLiveMetrics(): { dogDistanceM: number; barkingDriveTimeSec: number; jumpsCount: number } {
+    return {
+      dogDistanceM: this.stats.dogDistanceM,
+      barkingDriveTimeSec: this.stats.barkingDriveTimeSec,
+      jumpsCount: this.stats.jumpsCount,
     };
   }
 

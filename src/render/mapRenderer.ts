@@ -852,6 +852,73 @@ export class MapRenderer {
     ctx.lineTo(last.x * scale, last.y * scale);
   }
 
+  private traceCulledDecimatedPath(
+    ctx: CanvasRenderingContext2D,
+    points: readonly Vec2[],
+    width: number,
+    height: number,
+    cam: CameraState,
+    minStepPx = 1.6
+  ): boolean {
+    if (points.length < 2) return false;
+    const scale = cam.pxPerMeter;
+    const halfW = width * 0.5;
+    const halfH = height * 0.5;
+    const pad = 24;
+    const minSx = -pad;
+    const maxSx = width + pad;
+    const minSy = -pad;
+    const maxSy = height + pad;
+    const minStepSq = minStepPx * minStepPx;
+
+    let prevX = halfW + (points[0].x - cam.centerX) * scale;
+    let prevY = halfH + (points[0].y - cam.centerY) * scale;
+    let lastDrawnX = prevX;
+    let lastDrawnY = prevY;
+    let hasSubpath = false;
+    let drewAny = false;
+
+    ctx.beginPath();
+    const lastIdx = points.length - 1;
+    for (let i = 1; i <= lastIdx; i++) {
+      const sx = halfW + (points[i].x - cam.centerX) * scale;
+      const sy = halfH + (points[i].y - cam.centerY) * scale;
+
+      const segVisible =
+        Math.max(prevX, sx) >= minSx &&
+        Math.min(prevX, sx) <= maxSx &&
+        Math.max(prevY, sy) >= minSy &&
+        Math.min(prevY, sy) <= maxSy;
+
+      if (!segVisible) {
+        hasSubpath = false;
+        prevX = sx;
+        prevY = sy;
+        continue;
+      }
+
+      if (!hasSubpath) {
+        ctx.moveTo(prevX, prevY);
+        lastDrawnX = prevX;
+        lastDrawnY = prevY;
+        hasSubpath = true;
+      }
+
+      const dx = sx - lastDrawnX;
+      const dy = sy - lastDrawnY;
+      if (i === lastIdx || dx * dx + dy * dy >= minStepSq) {
+        ctx.lineTo(sx, sy);
+        lastDrawnX = sx;
+        lastDrawnY = sy;
+        drewAny = true;
+      }
+      prevX = sx;
+      prevY = sy;
+    }
+
+    return drewAny;
+  }
+
   render(
     ctx: CanvasRenderingContext2D,
     width: number,
@@ -871,6 +938,15 @@ export class MapRenderer {
       y: height / 2 + (wy - cam.centerY) * cam.pxPerMeter,
     });
 
+    const halfWorldW = width / (2 * cam.pxPerMeter) + 25;
+    const halfWorldH = height / (2 * cam.pxPerMeter) + 25;
+    const viewBounds = {
+      minX: cam.centerX - halfWorldW,
+      maxX: cam.centerX + halfWorldW,
+      minY: cam.centerY - halfWorldH,
+      maxY: cam.centerY + halfWorldH,
+    };
+
     // 1. Piirrä esirenderöity MML-maastopohja
     const topLeft = worldToScreen(0, 0);
     const sizePx = WORLD_SIZE_M * cam.pxPerMeter;
@@ -881,7 +957,7 @@ export class MapRenderer {
 
     // 2. Kehittäjätilan tai jälkianalyysin tiedot
     if (opts.devMode || opts.replayMode) {
-      this.renderDevAndReplayOverlays(ctx, engine, worldToScreen, cam.pxPerMeter, opts);
+      this.renderDevAndReplayOverlays(ctx, width, height, engine, cam, worldToScreen, viewBounds, opts);
     }
 
     const lang: Language = opts.lang ?? 'fi';
@@ -1024,8 +1100,21 @@ export class MapRenderer {
     if (!opts.replayMode) {
       const track = engine.dog.gpsTrack;
       if (track.length > 1) {
+        const scale = cam.pxPerMeter;
+        const halfW = width * 0.5;
+        const halfH = height * 0.5;
+        const pad = 24;
+        const minSx = -pad;
+        const maxSx = width + pad;
+        const minSy = -pad;
+        const maxSy = height + pad;
+
         let activeBucket = -1;
-        let prevScreen = worldToScreen(track[0].x, track[0].y);
+        let prevSx = halfW + (track[0].x - cam.centerX) * scale;
+        let prevSy = halfH + (track[0].y - cam.centerY) * scale;
+        let lastDrawnX = prevSx;
+        let lastDrawnY = prevSy;
+        let hasSubpath = false;
 
         const flushBucket = (bucket: number) => {
           if (bucket < 0) return;
@@ -1042,20 +1131,60 @@ export class MapRenderer {
           ctx.stroke();
         };
 
-        for (let i = 1; i < track.length; i++) {
-          const b = worldToScreen(track[i].x, track[i].y);
+        const lastIdx = track.length - 1;
+        for (let i = 1; i <= lastIdx; i++) {
+          const sx = halfW + (track[i].x - cam.centerX) * scale;
+          const sy = halfH + (track[i].y - cam.centerY) * scale;
           const rate = track[i].barkRate;
           const bucket = rate >= 18 ? 2 : rate >= 4 ? 1 : 0;
+
+          const segVisible =
+            Math.max(prevSx, sx) >= minSx &&
+            Math.min(prevSx, sx) <= maxSx &&
+            Math.max(prevSy, sy) >= minSy &&
+            Math.min(prevSy, sy) <= maxSy;
+
+          if (!segVisible) {
+            hasSubpath = false;
+            prevSx = sx;
+            prevSy = sy;
+            continue;
+          }
+
           if (bucket !== activeBucket) {
-            flushBucket(activeBucket);
+            if (activeBucket >= 0 && hasSubpath) {
+              flushBucket(activeBucket);
+            }
             activeBucket = bucket;
             ctx.beginPath();
-            ctx.moveTo(prevScreen.x, prevScreen.y);
+            ctx.moveTo(prevSx, prevSy);
+            lastDrawnX = prevSx;
+            lastDrawnY = prevSy;
+            hasSubpath = true;
+          } else if (!hasSubpath) {
+            if (activeBucket < 0) {
+              activeBucket = bucket;
+              ctx.beginPath();
+            }
+            ctx.moveTo(prevSx, prevSy);
+            lastDrawnX = prevSx;
+            lastDrawnY = prevSy;
+            hasSubpath = true;
           }
-          ctx.lineTo(b.x, b.y);
-          prevScreen = b;
+
+          const dx = sx - lastDrawnX;
+          const dy = sy - lastDrawnY;
+          if (i === lastIdx || dx * dx + dy * dy >= 2.25) {
+            ctx.lineTo(sx, sy);
+            lastDrawnX = sx;
+            lastDrawnY = sy;
+          }
+          prevSx = sx;
+          prevSy = sy;
         }
-        flushBucket(activeBucket);
+        if (activeBucket >= 0 && hasSubpath) {
+          flushBucket(activeBucket);
+        }
       }
 
       // Koiran viimeisin GPS-piste
@@ -1191,13 +1320,9 @@ export class MapRenderer {
       ctx.strokeStyle = 'rgba(30, 64, 175, 0.55)';
       ctx.lineWidth = 1.6;
       ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      engine.hunter.path.forEach((p, idx) => {
-        const sp = worldToScreen(p.x, p.y);
-        if (idx === 0) ctx.moveTo(sp.x, sp.y);
-        else ctx.lineTo(sp.x, sp.y);
-      });
-      ctx.stroke();
+      if (this.traceCulledDecimatedPath(ctx, engine.hunter.path, width, height, cam)) {
+        ctx.stroke();
+      }
       ctx.setLineDash([]);
     }
 
@@ -1339,36 +1464,58 @@ export class MapRenderer {
 
   private renderDevAndReplayOverlays(
     ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
     engine: SimulationEngine,
+    cam: CameraState,
     worldToScreen: (wx: number, wy: number) => Vec2,
-    pxPerMeter: number,
+    viewBounds: { minX: number; maxX: number; minY: number; maxY: number },
     opts: RenderOptions
   ): void {
-    // Hajujäljet kehittäjätilassa
+    const pxPerMeter = cam.pxPerMeter;
+    // Hajujäljet kehittäjätilassa (vain näkyvän ruudun hakuruudut)
     if (opts.devMode && opts.showScentOverlay) {
-      const nodes = engine.scent.getAllNodes();
-      for (let i = 0; i < nodes.length; i++) {
-        const n = nodes[i];
-        const { strength, ageSec, driftedX, driftedY } = engine.scent.evaluateNode(
-          n,
-          engine.timeSec,
-          engine.weather,
-          engine.params.scentDecayRateMult
-        );
-        if (strength < 0.03) continue;
-        const p = worldToScreen(driftedX, driftedY);
-        const alpha = Math.min(0.85, strength * 0.72);
-        if (n.isBacktrack) {
-          ctx.fillStyle = `rgba(217, 70, 239, ${alpha})`;
-        } else if (n.isFlight && ageSec < 300) {
-          ctx.fillStyle = `rgba(239, 68, 68, ${alpha})`;
-        } else if (ageSec < 1800) {
-          ctx.fillStyle = `rgba(245, 158, 11, ${alpha})`;
-        } else {
-          ctx.fillStyle = `rgba(37, 99, 235, ${alpha * 0.75})`;
+      let lastStyle = '';
+      engine.scent.forEachNodeInRect(
+        viewBounds.minX,
+        viewBounds.maxX,
+        viewBounds.minY,
+        viewBounds.maxY,
+        (n) => {
+          const { strength, ageSec, driftedX, driftedY } = engine.scent.evaluateNode(
+            n,
+            engine.timeSec,
+            engine.weather,
+            engine.params.scentDecayRateMult
+          );
+          if (strength < 0.03) return;
+          if (
+            driftedX < viewBounds.minX ||
+            driftedX > viewBounds.maxX ||
+            driftedY < viewBounds.minY ||
+            driftedY > viewBounds.maxY
+          ) {
+            return;
+          }
+          const p = worldToScreen(driftedX, driftedY);
+          const alpha = Math.round(Math.min(0.85, strength * 0.72) * 20) / 20;
+          let style: string;
+          if (n.isBacktrack) {
+            style = `rgba(217, 70, 239, ${alpha})`;
+          } else if (n.isFlight && ageSec < 300) {
+            style = `rgba(239, 68, 68, ${alpha})`;
+          } else if (ageSec < 1800) {
+            style = `rgba(245, 158, 11, ${alpha})`;
+          } else {
+            style = `rgba(37, 99, 235, ${Math.round(alpha * 0.75 * 20) / 20})`;
+          }
+          if (style !== lastStyle) {
+            ctx.fillStyle = style;
+            lastStyle = style;
+          }
+          ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3);
         }
-        ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3);
-      }
+      );
     }
 
     // Ketunluolat ja piilopaikat kehittäjätilassa
@@ -1467,26 +1614,18 @@ export class MapRenderer {
           ? 'rgba(217, 119, 6, 0.34)'
           : 'rgba(99, 102, 241, 0.38)';
         ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        h.nightPath.forEach((pt, idx) => {
-          const spPt = worldToScreen(pt.x, pt.y);
-          if (idx === 0) ctx.moveTo(spPt.x, spPt.y);
-          else ctx.lineTo(spPt.x, spPt.y);
-        });
-        ctx.stroke();
+        if (this.traceCulledDecimatedPath(ctx, h.nightPath, width, height, cam)) {
+          ctx.stroke();
+        }
       }
 
       // Päiväreitti (todellinen pakoreitti)
       if (h.truePath.length > 1) {
         ctx.strokeStyle = mainColor;
         ctx.lineWidth = 2.0;
-        ctx.beginPath();
-        h.truePath.forEach((pt, idx) => {
-          const spPt = worldToScreen(pt.x, pt.y);
-          if (idx === 0) ctx.moveTo(spPt.x, spPt.y);
-          else ctx.lineTo(spPt.x, spPt.y);
-        });
-        ctx.stroke();
+        if (this.traceCulledDecimatedPath(ctx, h.truePath, width, height, cam)) {
+          ctx.stroke();
+        }
       }
 
       // Todellinen sijainti
@@ -1534,13 +1673,9 @@ export class MapRenderer {
     if (engine.dog.truePath.length > 1) {
       ctx.strokeStyle = opts.replayMode ? '#DC2626' : 'rgba(185, 28, 28, 0.72)';
       ctx.lineWidth = opts.replayMode ? 2.2 : 1.5;
-      ctx.beginPath();
-      engine.dog.truePath.forEach((pt, idx) => {
-        const sp = worldToScreen(pt.x, pt.y);
-        if (idx === 0) ctx.moveTo(sp.x, sp.y);
-        else ctx.lineTo(sp.x, sp.y);
-      });
-      ctx.stroke();
+      if (this.traceCulledDecimatedPath(ctx, engine.dog.truePath, width, height, cam)) {
+        ctx.stroke();
+      }
     }
 
     if (opts.devMode) {

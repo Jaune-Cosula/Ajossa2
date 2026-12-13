@@ -583,6 +583,8 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
 
   // Lähinäköhavainto ja ilmavainu makuulla olevaan riistaan (petoverisyyden suodattamana)
   let visualFlushHare: HareState | null = null;
+  let bestVisualDist = Infinity;
+  let bestVisualIsPred = false;
   const dogSightRange = 22 * props.visibilityMult;
   const airScentBase = dog.remuBurstRemainingSec > 0 ? 32 + dog.traits.ilmavainu * 24 : 18 + dog.traits.ilmavainu * 14;
   for (const h of hares) {
@@ -608,11 +610,13 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
     }
     if (matched) {
       const isPred = hSp === 'KETTU' || hSp === 'SUPIKOIRA';
-      const curIsPred = visualFlushHare?.profile.species === 'KETTU' || visualFlushHare?.profile.species === 'SUPIKOIRA';
-      if (!visualFlushHare || (peto >= 0.80 && isPred && !curIsPred)) {
+      const predPriorityOverride = peto >= 0.80 && isPred && !bestVisualIsPred;
+      const predBlocksNonPred = peto >= 0.80 && bestVisualIsPred && !isPred;
+      if (!predBlocksNonPred && (!visualFlushHare || predPriorityOverride || d < bestVisualDist)) {
         visualFlushHare = h;
+        bestVisualDist = d;
+        bestVisualIsPred = isPred;
       }
-      if (peto < 0.80 || isPred) break;
     }
   }
 
@@ -1239,6 +1243,7 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
 
     case 'HUKKA': {
       // Lyhyt pysähdys ja tarkistus ennen hukkatyöskentelyyn siirtymistä
+      dog.speedMs = 0;
       dog.lossDurationSec = timeSec - dog.lossStartTimeSec;
       if (dog.lossDurationSec >= 4.0) {
         dog.lossSearchRing = 0;
@@ -1557,6 +1562,7 @@ function startLoss(
   onStats?: (kind: 'JUMP' | 'LOSS_START' | 'LOSS_SOLVED', durationSec?: number) => void
 ): void {
   dog.mode = 'HUKKA';
+  dog.speedMs = 0;
   dog.lossStartTimeSec = timeSec;
   dog.lossDurationSec = 0;
   dog.lossOriginPos = { ...(dog.lastStrongScentPos ?? dog.pos) };

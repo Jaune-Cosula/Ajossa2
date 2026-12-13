@@ -176,8 +176,35 @@ export class ScentGrid {
         kept.push(node);
       }
     }
-    const maxNodes = 10000;
-    const finalNodes = kept.length > maxNodes ? kept.slice(kept.length - maxNodes) : kept;
+    const maxNodes = 14000;
+    let finalNodes = kept;
+    if (kept.length > maxNodes) {
+      // Säilytä jokaiselta eläimeltä tuorein osa yö- ja pakojäljistä ennen globaalia karsintaa
+      const perHareReserve = 1200;
+      const hareCounts = new Map<string, number>();
+      const selected = new Uint8Array(kept.length);
+      let remainingBudget = maxNodes;
+
+      for (let i = kept.length - 1; i >= 0 && remainingBudget > 0; i--) {
+        const hid = kept[i].hareId;
+        const cnt = hareCounts.get(hid) ?? 0;
+        if (cnt < perHareReserve) {
+          selected[i] = 1;
+          hareCounts.set(hid, cnt + 1);
+          remainingBudget--;
+        }
+      }
+      for (let i = kept.length - 1; i >= 0 && remainingBudget > 0; i--) {
+        if (selected[i] === 0) {
+          selected[i] = 1;
+          remainingBudget--;
+        }
+      }
+      finalNodes = [];
+      for (let i = 0; i < kept.length; i++) {
+        if (selected[i] === 1) finalNodes.push(kept[i]);
+      }
+    }
     for (let i = 0; i < finalNodes.length; i++) {
       const node = finalNodes[i];
       const idx = this.bucketIndex(node.x, node.y);
@@ -237,6 +264,29 @@ export class ScentGrid {
 
   getAllNodes(): readonly ScentNode[] {
     return this.allNodes;
+  }
+
+  forEachNodeInRect(
+    minX: number,
+    maxX: number,
+    minY: number,
+    maxY: number,
+    visitor: (node: ScentNode) => void
+  ): void {
+    const pad = 20;
+    const minBx = Math.max(0, Math.floor((minX - pad) / SCENT_BUCKET_SIZE_M));
+    const maxBx = Math.min(SCENT_GRID_DIM - 1, Math.floor((maxX + pad) / SCENT_BUCKET_SIZE_M));
+    const minBy = Math.max(0, Math.floor((minY - pad) / SCENT_BUCKET_SIZE_M));
+    const maxBy = Math.min(SCENT_GRID_DIM - 1, Math.floor((maxY + pad) / SCENT_BUCKET_SIZE_M));
+
+    for (let by = minBy; by <= maxBy; by++) {
+      for (let bx = minBx; bx <= maxBx; bx++) {
+        const bucket = this.buckets[by * SCENT_GRID_DIM + bx];
+        for (let i = 0; i < bucket.length; i++) {
+          visitor(bucket[i]);
+        }
+      }
+    }
   }
 
   /**
