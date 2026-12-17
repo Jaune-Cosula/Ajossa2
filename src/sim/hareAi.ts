@@ -3,10 +3,29 @@ import { ScentGrid } from './scent';
 import { WorldMap } from './terrain';
 import { HareProfile, HareSpecies, HareState, TerrainType, Vec2, WeatherPreset } from './types';
 
-const HARE_NAMES = ['Haapamäen jänis', 'Korvensuon vanha uros', 'Ristisalon naaras', 'Kalliorinteen nuori jänis', 'Sammalkorven jänis', 'Alapellon kulkija'];
+const HARE_NAMES = [
+  'Haapamäen jänis',
+  'Korvensuon vanha uros',
+  'Ristisalon naaras',
+  'Kalliorinteen nuori jänis',
+  'Sammalkorven jänis',
+  'Alapellon kulkija',
+  'Kuusiselän naaras',
+  'Soidinsuon uros',
+  'Takakankaan jänis',
+  'Puronvarren poikajänis',
+  'Kangaslaidan vaeltaja',
+];
 const RUSAKKO_NAMES = ['Alapellon rusakko', 'Rantapellon uros', 'Peltotien rusakko', 'Kyläaukean naaras', 'Ojanvarren kulkija', 'Kesantopellon rusakko'];
-const FOX_NAMES = ['Kalliorinteen kettu', 'Alapellon punaturkki', 'Korvensuon kettu'];
-const RACCOON_DOG_NAMES = ['Ojanvarren supikoira', 'Kuusikon tuhisija', 'Ladonlaidan supi', 'Rummun supikoira'];
+const FOX_NAMES = ['Kalliorinteen kettu', 'Alapellon punaturkki', 'Korvensuon kettu', 'Soidinmaan kettu'];
+const RACCOON_DOG_NAMES = [
+  'Ojanvarren supikoira',
+  'Kuusikon tuhisija',
+  'Ladonlaidan supi',
+  'Rummun supikoira',
+  'Purokorven supi',
+  'Pajukon supikoira',
+];
 
 function buildInitialAnimalState(profile: HareProfile, startPos: Vec2, heading: number, targetPos: Vec2): HareState {
   return {
@@ -46,33 +65,56 @@ export function createHares(
   count: number
 ): HareState[] {
   const hares: HareState[] = [];
+  const areaRatio = Math.max(1, (map.widthM * map.heightM) / (3000 * 3000));
+  const isLargeMap = areaRatio > 1.25;
+  const effectiveCount = isLargeMap
+    ? Math.min(14, Math.max(count + 2, Math.round(count * Math.min(2.8, areaRatio))))
+    : count;
+
   const fieldPositions = map.sampleTerrainPositions('PELTO', 5);
   const europeanTargetCount =
     map.presetId === 'peltokyla'
-      ? count >= 2
-        ? Math.max(1, Math.round(count * 0.7))
+      ? effectiveCount >= 2
+        ? Math.max(1, Math.round(effectiveCount * 0.7))
         : 1
       : map.presetId === 'riihioja' || map.presetId === 'kangasmaki'
-      ? count >= 3 && fieldPositions.length > 0
+      ? isLargeMap && fieldPositions.length > 0
+        ? Math.min(4, Math.max(2, Math.round(effectiveCount * 0.28)))
+        : effectiveCount >= 3 && fieldPositions.length > 0
         ? 2
-        : count >= 2 && fieldPositions.length > 0
+        : effectiveCount >= 2 && fieldPositions.length > 0
         ? 1
         : 0
       : map.presetId === 'poyrysjarvi'
-      ? count >= 2 && fieldPositions.length > 0
+      ? effectiveCount >= 2 && fieldPositions.length > 0
         ? 1
         : 0
-      : count >= 3 && fieldPositions.length > 0 && rng.next() < 0.35
+      : effectiveCount >= 3 && fieldPositions.length > 0 && rng.next() < 0.35
       ? 1
       : 0;
 
-  for (let i = 0; i < count; i++) {
+  const minDim = Math.min(map.widthM, map.heightM);
+  const chosenEuropeanCenters: Vec2[] = [];
+  for (let i = 0; i < effectiveCount; i++) {
     const species: HareSpecies = i < europeanTargetCount && fieldPositions.length > 0 ? 'RUSAKKO' : 'METSAJANIS';
     const isEuropean = species === 'RUSAKKO';
 
     let homeCenter: Vec2;
     if (isEuropean && fieldPositions.length > 0) {
-      const anchor = fieldPositions[Math.floor((i / Math.max(1, europeanTargetCount)) * fieldPositions.length + rng.range(0, 6)) % fieldPositions.length];
+      let anchor =
+        fieldPositions[
+          Math.floor((i / Math.max(1, europeanTargetCount)) * fieldPositions.length + rng.range(0, 6)) %
+            fieldPositions.length
+        ];
+      if (isLargeMap && chosenEuropeanCenters.length > 0) {
+        for (let attempt = 0; attempt < 18; attempt++) {
+          const cand = rng.pick(fieldPositions);
+          if (chosenEuropeanCenters.every((c) => Math.hypot(c.x - cand.x, c.y - cand.y) >= 850)) {
+            anchor = cand;
+            break;
+          }
+        }
+      }
       const offAngle = rng.angle();
       const offDist = rng.range(30, 180);
       homeCenter = map.clampToWorld(
@@ -82,17 +124,40 @@ export function createHares(
         },
         320
       );
+      chosenEuropeanCenters.push(homeCenter);
     } else {
-      // Sijoita metsäjänisten elinalueet eri puolille 3x3 km karttaa, vältä täyttä päällekkäisyyttä
-      const angle = (i / count) * Math.PI * 2 + rng.range(-0.3, 0.3);
-      const distFromCenter = rng.range(480, 1020);
+      // Sijoita metsäjänisten elinalueet eri puolille karttaa, vältä täyttä päällekkäisyyttä
+      const forestCount = Math.max(1, effectiveCount - europeanTargetCount);
+      const forestIdx = Math.max(0, i - europeanTargetCount);
+      const angle = isLargeMap
+        ? (forestIdx / forestCount) * Math.PI * 2 + rng.range(-0.28, 0.28)
+        : (i / effectiveCount) * Math.PI * 2 + rng.range(-0.3, 0.3);
+      const distFromCenter = isLargeMap
+        ? forestIdx % 3 === 0
+          ? rng.range(minDim * 0.11, minDim * 0.22)
+          : rng.range(minDim * 0.25, minDim * 0.41)
+        : rng.range(minDim * 0.16, minDim * 0.34);
       homeCenter = map.clampToWorld(
         {
-          x: map.sizeM * 0.5 + Math.cos(angle) * distFromCenter,
-          y: map.sizeM * 0.5 + Math.sin(angle) * distFromCenter,
+          x: map.widthM * 0.5 + Math.cos(angle) * distFromCenter,
+          y: map.heightM * 0.5 + Math.sin(angle) * distFromCenter,
         },
         380
       );
+      if (isLargeMap) {
+        for (let attempt = 0; attempt < 10; attempt++) {
+          const t = map.getTerrainAt(homeCenter.x, homeCenter.y);
+          if (t !== 'VESI' && t !== 'RAKENNUS') break;
+          const jitAngle = rng.angle();
+          homeCenter = map.clampToWorld(
+            {
+              x: homeCenter.x + Math.cos(jitAngle) * rng.range(90, 220),
+              y: homeCenter.y + Math.sin(jitAngle) * rng.range(90, 220),
+            },
+            380
+          );
+        }
+      }
     }
 
     const feedingSpots = isEuropean
@@ -100,7 +165,7 @@ export function createHares(
           t === 'PELTO' || t === 'PELTOTIE' || t === 'OJA' || t === 'HAKKUU'
         )
       : findHabitatSpots(map, rng, homeCenter, 460, 4, (t) =>
-          t === 'PELTO' || t === 'TAIMIKKO' || t === 'SEKAMETSA' || t === 'HAKKUU'
+          t === 'PELTO' || t === 'TAIMIKKO' || t === 'SEKAMETSA' || t === 'HAKKUU' || t === 'SOISTUMA'
         );
 
     const beddingSpots = isEuropean
@@ -108,7 +173,7 @@ export function createHares(
           t === 'OJA' || t === 'TAIMIKKO' || t === 'SEKAMETSA' || t === 'KUUSIKKO'
         )
       : findHabitatSpots(map, rng, homeCenter, 360, 4, (t) =>
-          t === 'KUUSIKKO' || t === 'TAIMIKKO' || t === 'SEKAMETSA'
+          t === 'KUUSIKKO' || t === 'TAIMIKKO' || t === 'SEKAMETSA' || t === 'SOISTUMA'
         );
 
     let secondaryCenter: Vec2;
@@ -146,14 +211,24 @@ export function createHares(
     hares.push(buildInitialAnimalState(profile, beddingSpots[0], rng.angle(), feedingSpots[0]));
   }
 
-  // Kettu: harvinaisempi (ei läheskään joka päivä, ja jos on, vain yksi yksilö)
-  if (rng.next() < 0.45) {
-    const foxAngle = rng.angle();
-    const foxDist = rng.range(520, 1080);
+  // Kettu: harvinaisempi 3x3-kartalla; laajemmalla 5x5-kartalla 0–2 kettua eri alueille
+  const foxCount = isLargeMap
+    ? rng.next() < 0.35
+      ? 2
+      : rng.next() < 0.85
+      ? 1
+      : 0
+    : rng.next() < 0.45
+    ? 1
+    : 0;
+  const baseFoxAngle = rng.angle();
+  for (let f = 0; f < foxCount; f++) {
+    const foxAngle = f === 0 ? baseFoxAngle : baseFoxAngle + Math.PI + rng.range(-0.65, 0.65);
+    const foxDist = rng.range(minDim * 0.17, minDim * 0.38);
     const foxHome = map.clampToWorld(
       {
-        x: map.sizeM * 0.5 + Math.cos(foxAngle) * foxDist,
-        y: map.sizeM * 0.5 + Math.sin(foxAngle) * foxDist,
+        x: map.widthM * 0.5 + Math.cos(foxAngle) * foxDist,
+        y: map.heightM * 0.5 + Math.sin(foxAngle) * foxDist,
       },
       380
     );
@@ -161,7 +236,7 @@ export function createHares(
       t === 'PELTO' || t === 'HAKKUU' || t === 'OJA' || t === 'SEKAMETSA'
     );
     const foxBedding = findHabitatSpots(map, rng, foxHome, 520, 3, (t) =>
-      t === 'KUUSIKKO' || t === 'MANNIKKO' || t === 'TAIMIKKO'
+      t === 'KUUSIKKO' || t === 'MANNIKKO' || t === 'TAIMIKKO' || t === 'KALLIO'
     );
     const denSpots = [...map.denSites]
       .sort((a, b) => Math.hypot(a.pos.x - foxHome.x, a.pos.y - foxHome.y) - Math.hypot(b.pos.x - foxHome.x, b.pos.y - foxHome.y))
@@ -172,9 +247,9 @@ export function createHares(
     }
     const foxExp = rng.range(0.55, 0.95);
     const foxProfile: HareProfile = {
-      id: 'fox-1',
+      id: `fox-${f + 1}`,
       species: 'KETTU',
-      nameFi: rng.pick(FOX_NAMES),
+      nameFi: FOX_NAMES[(f + Math.floor(rng.next() * FOX_NAMES.length)) % FOX_NAMES.length],
       ageYears: Number((2 + foxExp * 4).toFixed(1)),
       experience: foxExp,
       boldness: rng.range(0.30, 0.65),
@@ -183,8 +258,8 @@ export function createHares(
       homeRadius: rng.range(780, 1150),
       secondaryCenter: map.clampToWorld(
         {
-          x: map.sizeM - foxHome.x + rng.range(-250, 250),
-          y: map.sizeM - foxHome.y + rng.range(-250, 250),
+          x: map.widthM - foxHome.x + rng.range(-250, 250),
+          y: map.heightM - foxHome.y + rng.range(-250, 250),
         },
         300
       ),
@@ -195,47 +270,78 @@ export function createHares(
     hares.push(buildInitialAnimalState(foxProfile, foxBedding[0], rng.angle(), foxFeeding[0]));
   }
 
-  // Supikoira: selvästi yleisempi kuin kettu, ja esiintyessään yleensä parina (2 yksilöä)
-  if (rng.next() < 0.72) {
+  // Supikoira: yleensä parina (2 yksilöä); 5x5-kartalla mahdollisuus kahteen eri pariin
+  const supiPairsCount = isLargeMap
+    ? rng.next() < 0.62
+      ? 2
+      : rng.next() < 0.92
+      ? 1
+      : 0
+    : rng.next() < 0.72
+    ? 1
+    : 0;
+  if (supiPairsCount > 0) {
     const ditchSpots = map.sampleTerrainPositions('OJA', 6);
     const spruceSpots = map.sampleTerrainPositions('KUUSIKKO', 6);
     const anchorPool = ditchSpots.length > 0 ? ditchSpots : spruceSpots;
-    const baseAnchor =
-      anchorPool.length > 0
-        ? rng.pick(anchorPool)
-        : map.clampToWorld({ x: rng.range(500, 2500), y: rng.range(500, 2500) }, 350);
+    const usedPairAnchors: Vec2[] = [];
+    let supiSeq = 0;
 
-    for (let s = 0; s < 2; s++) {
-      const pairAngle = rng.angle();
-      const pairDist = s === 0 ? rng.range(30, 110) : rng.range(110, 290);
-      const supiHome = map.clampToWorld(
-        {
-          x: baseAnchor.x + Math.cos(pairAngle) * pairDist,
-          y: baseAnchor.y + Math.sin(pairAngle) * pairDist,
-        },
-        260
-      );
-      const supiFeed = findHabitatSpots(map, rng, supiHome, 260, 3, (t) =>
-        t === 'OJA' || t === 'PELTO' || t === 'KUUSIKKO' || t === 'SEKAMETSA'
-      );
-      const supiBed = findHabitatSpots(map, rng, supiHome, 220, 3, (t) =>
-        t === 'KUUSIKKO' || t === 'TAIMIKKO' || t === 'OJA'
-      );
-      const supiProfile: HareProfile = {
-        id: `supi-${s + 1}`,
-        species: 'SUPIKOIRA',
-        nameFi: RACCOON_DOG_NAMES[(s + Math.floor(rng.next() * 2)) % RACCOON_DOG_NAMES.length],
-        ageYears: Number(rng.range(1.5, 4.5).toFixed(1)),
-        experience: rng.range(0.25, 0.60),
-        boldness: rng.range(0.15, 0.40),
-        roadAffinity: 0.08,
-        homeCenter: supiHome,
-        homeRadius: rng.range(240, 380),
-        secondaryCenter: { ...supiHome },
-        feedingSpots: supiFeed,
-        beddingSpots: supiBed,
-      };
-      hares.push(buildInitialAnimalState(supiProfile, supiBed[0], rng.angle(), supiFeed[0]));
+    for (let p = 0; p < supiPairsCount; p++) {
+      let baseAnchor =
+        anchorPool.length > 0
+          ? rng.pick(anchorPool)
+          : map.clampToWorld(
+              {
+                x: rng.range(450, Math.max(600, map.widthM - 450)),
+                y: rng.range(450, Math.max(600, map.heightM - 450)),
+              },
+              350
+            );
+      if (usedPairAnchors.length > 0 && anchorPool.length > 1) {
+        for (let attempt = 0; attempt < 20; attempt++) {
+          const cand = rng.pick(anchorPool);
+          if (usedPairAnchors.every((a) => Math.hypot(a.x - cand.x, a.y - cand.y) >= 1400)) {
+            baseAnchor = cand;
+            break;
+          }
+        }
+      }
+      usedPairAnchors.push(baseAnchor);
+
+      for (let s = 0; s < 2; s++) {
+        supiSeq++;
+        const pairAngle = rng.angle();
+        const pairDist = s === 0 ? rng.range(30, 110) : rng.range(110, 290);
+        const supiHome = map.clampToWorld(
+          {
+            x: baseAnchor.x + Math.cos(pairAngle) * pairDist,
+            y: baseAnchor.y + Math.sin(pairAngle) * pairDist,
+          },
+          260
+        );
+        const supiFeed = findHabitatSpots(map, rng, supiHome, 260, 3, (t) =>
+          t === 'OJA' || t === 'PELTO' || t === 'KUUSIKKO' || t === 'SEKAMETSA'
+        );
+        const supiBed = findHabitatSpots(map, rng, supiHome, 220, 3, (t) =>
+          t === 'KUUSIKKO' || t === 'TAIMIKKO' || t === 'OJA'
+        );
+        const supiProfile: HareProfile = {
+          id: `supi-${supiSeq}`,
+          species: 'SUPIKOIRA',
+          nameFi: RACCOON_DOG_NAMES[(supiSeq - 1 + Math.floor(rng.next() * 2)) % RACCOON_DOG_NAMES.length],
+          ageYears: Number(rng.range(1.5, 4.5).toFixed(1)),
+          experience: rng.range(0.25, 0.60),
+          boldness: rng.range(0.15, 0.40),
+          roadAffinity: 0.08,
+          homeCenter: supiHome,
+          homeRadius: rng.range(240, 380),
+          secondaryCenter: { ...supiHome },
+          feedingSpots: supiFeed,
+          beddingSpots: supiBed,
+        };
+        hares.push(buildInitialAnimalState(supiProfile, supiBed[0], rng.angle(), supiFeed[0]));
+      }
     }
   }
 
@@ -265,7 +371,8 @@ function findHabitatSpots(
     const a = rng.angle();
     const r = rng.range(50, radius * 0.8);
     const cand = map.clampToWorld({ x: center.x + Math.cos(a) * r, y: center.y + Math.sin(a) * r }, 90);
-    if (map.getTerrainAt(cand.x, cand.y) !== 'VESI' || fallbackTries > 45) {
+    const ct = map.getTerrainAt(cand.x, cand.y);
+    if ((ct !== 'VESI' && ct !== 'RAKENNUS') || fallbackTries > 45) {
       spots.push(cand);
     }
   }
@@ -299,6 +406,9 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
   }
 
   const { dtSec, timeSec, isNightPhase, map, scent, weather, rng, threats, backtrackFreqMult, onEvent } = ctx;
+  if (map.isPosBlocked(hare.pos, weather.snowDepthCm)) {
+    hare.pos = map.findNearestPassablePoint(hare.pos, weather.snowDepthCm, 45);
+  }
   const curTerrain = map.getTerrainAt(hare.pos.x, hare.pos.y);
   const props = map.getPropertiesAt(hare.pos.x, hare.pos.y);
   const species = hare.profile.species ?? 'METSAJANIS';
@@ -599,7 +709,12 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
   }
 
   // 3. Liikkumisnopeus ja suunta
-  const isPackedSurface = curTerrain === 'METSATIE' || curTerrain === 'PELTOTIE' || curTerrain === 'POLKU';
+  const isPackedSurface =
+    curTerrain === 'TIE' ||
+    curTerrain === 'METSATIE' ||
+    curTerrain === 'PELTOTIE' ||
+    curTerrain === 'POLKU' ||
+    curTerrain === 'RAUTATIE';
   let snowSpeedMult = 1.0;
   if (weather.snowDepthCm > 0 && !isPackedSurface) {
     if (isEuropean) {
@@ -705,8 +820,18 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
         terrainChanged
       );
     }
+    if (map.isPosBlocked(hare.targetPos, weather.snowDepthCm)) {
+      hare.targetPos = map.findNearestPassablePoint(hare.targetPos, weather.snowDepthCm, 45, hare.pos);
+    }
+    const steerTarget = map.getSteeredWaypoint(
+      `hare-${hare.profile.id}`,
+      hare.pos,
+      hare.targetPos,
+      weather.snowDepthCm,
+      45
+    );
     const baseWobble = seekingDen ? 0.02 : isPackedSurface ? 0.025 : isFox ? 0.04 : isEuropean ? 0.07 : 0.14;
-    moveDir = steerWithMeander(hare.pos, hare.targetPos, hare.heading, rng, baseWobble);
+    moveDir = steerWithMeander(hare.pos, steerTarget, hare.heading, rng, baseWobble);
   }
 
   if (hare.isWounded) {
@@ -716,24 +841,42 @@ export function stepHare(hare: HareState, ctx: HareStepContext): void {
 
   if (desiredSpeed > 0.05) {
     const prevPos = { ...hare.pos };
-    const nx = hare.pos.x + moveDir.x * desiredSpeed * dtSec;
-    const ny = hare.pos.y + moveDir.y * desiredSpeed * dtSec;
+    const step = desiredSpeed * dtSec;
+    const nx = hare.pos.x + moveDir.x * step;
+    const ny = hare.pos.y + moveDir.y * step;
     let nextClamped = map.clampToWorld({ x: nx, y: ny }, 45);
-    if (weather.snowDepthCm < 5 && map.getTerrainAt(nextClamped.x, nextClamped.y) === 'VESI') {
+    if (map.isPosBlocked(nextClamped, weather.snowDepthCm)) {
       const altA = map.clampToWorld({ x: nx, y: prevPos.y }, 45);
       const altB = map.clampToWorld({ x: prevPos.x, y: ny }, 45);
-      if (map.getTerrainAt(altA.x, altA.y) !== 'VESI') {
+      if (Math.abs(moveDir.x) >= 0.3 && !map.isPosBlocked(altA, weather.snowDepthCm)) {
         nextClamped = altA;
-      } else if (map.getTerrainAt(altB.x, altB.y) !== 'VESI') {
+      } else if (Math.abs(moveDir.y) >= 0.3 && !map.isPosBlocked(altB, weather.snowDepthCm)) {
         nextClamped = altB;
       } else {
-        nextClamped = prevPos;
+        let resolved: Vec2 | null = null;
+        for (const ang of [Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2, (3 * Math.PI) / 4, -(3 * Math.PI) / 4]) {
+          const ca = Math.cos(ang);
+          const sa = Math.sin(ang);
+          const cand = map.clampToWorld(
+            {
+              x: prevPos.x + (moveDir.x * ca - moveDir.y * sa) * step * 0.85,
+              y: prevPos.y + (moveDir.x * sa + moveDir.y * ca) * step * 0.85,
+            },
+            45
+          );
+          if (!map.isPosBlocked(cand, weather.snowDepthCm)) {
+            resolved = cand;
+            break;
+          }
+        }
+        nextClamped = resolved ?? prevPos;
       }
     }
     hare.pos = nextClamped;
-    hare.heading = Math.atan2(hare.pos.y - prevPos.y, hare.pos.x - prevPos.x);
-
     const moved = Math.hypot(hare.pos.x - prevPos.x, hare.pos.y - prevPos.y);
+    if (moved > 0.01) {
+      hare.heading = Math.atan2(hare.pos.y - prevPos.y, hare.pos.x - prevPos.x);
+    }
     hare.trailRecordTimer += moved;
 
     // Tallenna hajujälkisegmentti ~5 m välein
@@ -877,9 +1020,11 @@ function pickEvasiveTarget(
   // Tie- ja polkukäyttö: rusakolla lumikelillä erittäin voimakas taipumus juosta teitä; kettu seuraa teitä pätkiä
   const isOnRoad =
     !isRaccoonDog &&
-    (curTerrain === 'METSATIE' ||
+    (curTerrain === 'TIE' ||
+      curTerrain === 'METSATIE' ||
       curTerrain === 'PELTOTIE' ||
       ((isEuropean || isFox) && curTerrain === 'POLKU') ||
+      map.hasTerrainNearby(hare.pos, 'TIE', 14) ||
       map.hasTerrainNearby(hare.pos, 'METSATIE', 14) ||
       map.hasTerrainNearby(hare.pos, 'PELTOTIE', 14) ||
       ((isEuropean || isFox) && map.hasTerrainNearby(hare.pos, 'POLKU', 14)));
@@ -963,7 +1108,7 @@ function pickEvasiveTarget(
       y: hare.pos.y + Math.sin(candidateAngle) * dist,
     }, 65);
     const candTerrain = map.getTerrainAt(cand.x, cand.y);
-    if (snowDepthCm < 5 && candTerrain === 'VESI') continue;
+    if (candTerrain === 'RAKENNUS' || (snowDepthCm < 5 && candTerrain === 'VESI')) continue;
     const props = map.getPropertiesAt(cand.x, cand.y);
     const homeDist = Math.hypot(cand.x - hare.profile.homeCenter.x, cand.y - hare.profile.homeCenter.y);
     const homeBias = isFox
@@ -989,29 +1134,42 @@ function pickEvasiveTarget(
     // Luontaiset maastourat ja lajiominaiset suojapaikat
     let corridorBonus = 0;
     if (isRaccoonDog) {
-      if (candTerrain === 'KUUSIKKO' || candTerrain === 'TAIMIKKO' || candTerrain === 'OJA') {
+      if (candTerrain === 'KUUSIKKO' || candTerrain === 'TAIMIKKO' || candTerrain === 'OJA' || candTerrain === 'SOISTUMA') {
         corridorBonus += 0.65;
       }
     } else if (isFox) {
-      if (candTerrain === 'HAKKUU' || candTerrain === 'PELTO' || candTerrain === 'PELTOTIE' || candTerrain === 'METSATIE') {
-        corridorBonus += 0.28;
+      if (
+        candTerrain === 'HAKKUU' ||
+        candTerrain === 'PELTO' ||
+        candTerrain === 'PELTOTIE' ||
+        candTerrain === 'METSATIE' ||
+        candTerrain === 'KALLIO' ||
+        candTerrain === 'RAUTATIE'
+      ) {
+        corridorBonus += 0.26;
       } else if (candTerrain === 'OJA' || map.hasTerrainNearby(cand, 'OJA', 35)) {
         corridorBonus += 0.22;
       }
     } else if (isEuropean) {
       if (candTerrain === 'METSATIE' || candTerrain === 'PELTOTIE' || candTerrain === 'POLKU') {
         corridorBonus += snowDepthCm >= 2 ? 0.95 : 0.42;
+      } else if (candTerrain === 'TIE' || candTerrain === 'RAUTATIE') {
+        corridorBonus += snowDepthCm >= 2 ? 0.45 : 0.18;
       } else if (candTerrain === 'PELTO') {
         corridorBonus += snowDepthCm >= 2 ? -0.18 : 0.35;
       } else if (candTerrain === 'OJA' || map.hasTerrainNearby(cand, 'OJA', 35)) {
         corridorBonus += 0.25;
-      } else if (snowDepthCm >= 2 && (candTerrain === 'KUUSIKKO' || candTerrain === 'TAIMIKKO' || candTerrain === 'SUO')) {
+      } else if (snowDepthCm >= 2 && (candTerrain === 'KUUSIKKO' || candTerrain === 'TAIMIKKO' || candTerrain === 'SUO' || candTerrain === 'SOISTUMA')) {
         // Rusakko välttää syvää umpihankea metsässä ja suolla lumikelillä
         corridorBonus -= 0.35;
       }
     } else {
       if (candTerrain === 'POLKU') {
         corridorBonus += 0.22 * hare.profile.experience;
+      } else if (candTerrain === 'SOISTUMA') {
+        corridorBonus += 0.18;
+      } else if (candTerrain === 'TIE' || candTerrain === 'RAUTATIE') {
+        corridorBonus -= 0.15;
       } else if (candTerrain === 'OJA' || map.hasTerrainNearby(cand, 'OJA', 35)) {
         corridorBonus += 0.16 * hare.profile.experience;
       } else if (

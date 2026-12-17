@@ -15,11 +15,16 @@ export type TerrainType =
   | 'HAKKUU'         // Hakkuuaukea: hyvä näkyvyys, tuuli haihduttaa hajua nopeammin
   | 'PELTO'          // Peltoaukea: hyvä ruokapaikka yöllä, näkyvä, tuulinen
   | 'SUO'            // Suo / räme: märkä, pehmeä, hidastaa kulkua, haju käyttäytyy kosteuden mukaan
+  | 'SOISTUMA'       // Soistuva metsä / korpi: kostea pohja, hyvä hajun säilyvyys, hidastaa kulkua
+  | 'KALLIO'         // Kallio / lakimaa: avara ja nopea kulkea, heikko hajun säilyvyys
+  | 'TIE'            // Maantie / päätie: nopea kulku, erittäin heikko hajujälki
   | 'METSATIE'       // Metsäautotie: nopea kulku, erittäin heikko hajujäljen säilyvyys!
   | 'PELTOTIE'       // Peltotie: kapea peltojen välinen ajoura, nopea kulku, heikko hajujälki
   | 'POLKU'          // Metsäpolku / ura: hyvä kulku, kohtalainen hajun säilyvyys
   | 'OJA'            // Kuivatusoja / puro: katkaisee jälkeä, jänis voi loikata yli
-  | 'VESI';          // Lampi tai järvi: avovesi kierretään, jäällä kulku mahdollista
+  | 'VESI'           // Lampi tai järvi: avovesi kierretään, jäällä kulku mahdollista
+  | 'RAKENNUS'       // Rakennus / pihapiiri: este kululle
+  | 'RAUTATIE';      // Rautatie / ratapenger: avoin ura, heikko hajujälki
 
 export type MapPresetId = 'salokangas' | 'peltokyla' | 'poyrysjarvi' | 'riihioja' | 'kangasmaki';
 

@@ -314,7 +314,7 @@ interface TranslationDict {
 }
 
 const FI_DICT: TranslationDict = {
-  appSubtitle: 'Suomalainen ajokoirametsästyssimulaattori · 3 × 3 km maasto',
+  appSubtitle: 'Suomalainen ajokoirametsästyssimulaattori · 3 × 3 – 5 × 5 km maastot',
   tabLaunch: 'Lähtö jahtiin',
   tabKennel: (count) => `Koiratarha & Päiväkirjat (${count})`,
   selectMapLabel: 'Valitse metsästysalue (kartta)',
@@ -634,7 +634,7 @@ const FI_DICT: TranslationDict = {
 };
 
 const EN_DICT: TranslationDict = {
-  appSubtitle: 'Finnish Hound Hare-Hunting Simulator · 3 × 3 km terrain',
+  appSubtitle: 'Finnish Hound Hare-Hunting Simulator · 3 × 3 – 5 × 5 km terrain',
   tabLaunch: 'Start Hunt',
   tabKennel: (count) => `Kennel & Diaries (${count})`,
   selectMapLabel: 'Select hunting area (map)',

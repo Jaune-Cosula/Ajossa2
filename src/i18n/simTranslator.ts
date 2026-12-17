@@ -38,9 +38,9 @@ export const MAP_EN: Record<MapPresetId, { name: string; subtitle: string; descr
   },
   riihioja: {
     name: 'Riihioja',
-    subtitle: 'Village fields, mires & rocky ridges',
+    subtitle: '5 × 5 km real MML terrain · fields, mires & bedrock',
     description:
-      'Riihioja and Männistönkulma farmlands, drained Järvisuo and Pyöräsuo mires, the Heimonkangas, Supanmäki, Tinginkallio, and Kortesuonkallio ridges, and road 11869.',
+      'Authentic 1:1 MML topographic map (5 × 5 km, L4414L) spanning from Pöyrysjärvi and Pöyryssuo to Männistönkulma, Riihioja, Soidinsuo, and Pakaan asema with bedrock ridges, ditches, railways, and farmlands.',
   },
   kangasmaki: {
     name: 'Kangasmäki',
@@ -113,11 +113,16 @@ export const TERRAIN_EN: Record<TerrainType, string> = {
   HAKKUU: 'Clearcut',
   PELTO: 'Field',
   SUO: 'Mire / bog',
+  SOISTUMA: 'Paludified woodland',
+  KALLIO: 'Bedrock / rocky outcrop',
+  TIE: 'Highway / paved road',
   METSATIE: 'Forest road',
   PELTOTIE: 'Farm track',
   POLKU: 'Forest path',
   OJA: 'Ditch',
   VESI: 'Lake / pond',
+  RAKENNUS: 'Building / yard',
+  RAUTATIE: 'Railway',
 };
 
 export const DOG_MODE_EN: Record<DogStateMode, string> = {
@@ -374,6 +379,9 @@ const SOUND_LABEL_EN: Record<string, string> = {
 
 const CORRIDOR_LABEL_EN: Record<string, string> = {
   'Lammen / vesistön ranta': 'Pond / shoreline edge',
+  'Pihapiirin ja rakennuksen reunama': 'Building / yard perimeter',
+  'Rautatien penkka / ylityslinja': 'Railway embankment / crossing line',
+  'Päätien reuna / ylityslinja': 'Highway edge / crossing line',
   'Peltotien reuna / ylityslinja': 'Farm track edge / crossing line',
   'Metsätien ylityslinja': 'Forest road crossing line',
   'Polku-ura lähistöllä': 'Path corridor nearby',
@@ -409,8 +417,10 @@ const SHOT_QUALITY_EN: Record<string, string> = {
 const LOSS_REASON_EN: Record<string, string> = {
   'Ylösottopaikalta ei löytynyt jatkojälkeä': 'No continuing trail found from the jump spot',
   'Jälki katkesi tai heikkeni yli koiran vainukynnyksen': 'Trail broke or faded below the hound’s scent threshold',
+  'Jälki katosi tiellä': 'Trail faded on the highway',
   'Jälki katosi metsätiellä': 'Trail faded on the forest road',
   'Jälki katosi peltotiellä': 'Trail faded on the farm track',
+  'Jälki katosi ratapenkalla': 'Trail faded on the railway embankment',
   'Jälki katkesi ojan ylityksessä': 'Trail broke at a ditch crossing',
   'Jäniksen paluuperä ja sivuloikka katkaisivat jäljen': 'Hare’s double-back and side-leap broke the trail',
   'Sivuloikka suon laidassa': 'Side-leap along the bog edge',

@@ -65,8 +65,8 @@ import {
   parseSaveFileText,
   SavedSession,
 } from './sim/saveFiles';
+import { preloadMapPreset } from './sim/hirvijahtiMapLoader';
 import { loadActiveSession, saveActiveSession } from './sim/sessionStorage';
-import { WORLD_SIZE_M } from './sim/terrain';
 import { computeTrialLoosenessPenalties } from './sim/trial';
 import {
   DogTraits,
@@ -125,6 +125,7 @@ export default function App() {
   const [lastCareerAdvance, setLastCareerAdvance] = useState<CareerWeekAdvanceInfo | null>(null);
   const [isTestScenario, setIsTestScenario] = useState(false);
   const [devModeUsedInHunt, setDevModeUsedInHunt] = useState(false);
+  const [isPreparingMap, setIsPreparingMap] = useState(false);
 
   // Pelinäkymän tilat
   const [speed, setSpeed] = useState<TimeSpeedOption>(1);
@@ -427,8 +428,9 @@ export default function App() {
   }, [buildSavedSession, persistSessionPayload, t.saveSessionErrorNotice]);
 
   const restoreSavedSession = useCallback(
-    (parsed: SavedSession, activeDog?: KennelDog) => {
+    async (parsed: SavedSession, activeDog?: KennelDog) => {
       userStartedHuntRef.current = true;
+      await preloadMapPreset(parsed.engineSnapshot.mapId ?? 'salokangas');
       if (!soundRef.current) {
         soundRef.current = new SoundEngine();
       }
@@ -533,7 +535,7 @@ export default function App() {
   }, [buildSavedSession]);
 
   const applyPendingImport = useCallback(
-    (policy: 'OVERWRITE' | 'KEEP_BOTH') => {
+    async (policy: 'OVERWRITE' | 'KEEP_BOTH') => {
       if (!pendingImportCollision) return;
       const { kind, dogs, preferredSelectId, session } = pendingImportCollision;
       if (kind === 'SESSION' && session) {
@@ -561,7 +563,7 @@ export default function App() {
           };
         }
         setPendingImportCollision(null);
-        restoreSavedSession(nextSession, activeDogToUse);
+        await restoreSavedSession(nextSession, activeDogToUse);
         setImportFeedback({
           ok: true,
           text: t.importedSessionNotice(
@@ -669,7 +671,7 @@ export default function App() {
               return;
             }
           }
-          restoreSavedSession(parsed.session, parsed.activeDog);
+          await restoreSavedSession(parsed.session, parsed.activeDog);
           setImportFeedback({
             ok: true,
             text: t.importedSessionNotice(
@@ -730,6 +732,11 @@ export default function App() {
     [buildAudioCallbacks]
   );
 
+  // Esilataa valittu MML-karttapaketti taustalla jo aloitusikkunassa
+  useEffect(() => {
+    void preloadMapPreset(selectedMapId);
+  }, [selectedMapId]);
+
   // Palauta kesken jäänyt jahti automaattisesti IndexedDB:stä (tai vanhasta localStorage-tallennuksesta);
   // vältetään turha yösimulaation ajo käynnistyksessä ennen kuin käyttäjä aloittaa jahdin.
   useEffect(() => {
@@ -741,9 +748,11 @@ export default function App() {
     }
 
     let cancelled = false;
-    void loadActiveSession().then(({ session }) => {
+    void loadActiveSession().then(async ({ session }) => {
       if (cancelled || userStartedHuntRef.current || !session) return;
-      restoreSavedSession(session);
+      await preloadMapPreset(session.engineSnapshot.mapId ?? 'salokangas');
+      if (cancelled || userStartedHuntRef.current) return;
+      await restoreSavedSession(session);
     });
 
     return () => {
@@ -912,8 +921,10 @@ export default function App() {
       }
       if (dragRef.current.moved) {
         const cam = cameraRef.current;
-        cam.centerX = Math.max(0, Math.min(WORLD_SIZE_M, dragRef.current.camStartX - dx / cam.pxPerMeter));
-        cam.centerY = Math.max(0, Math.min(WORLD_SIZE_M, dragRef.current.camStartY - dy / cam.pxPerMeter));
+        const maxW = engineRef.current?.map.widthM ?? 3000;
+        const maxH = engineRef.current?.map.heightM ?? 3000;
+        cam.centerX = Math.max(0, Math.min(maxW, dragRef.current.camStartX - dx / cam.pxPerMeter));
+        cam.centerY = Math.max(0, Math.min(maxH, dragRef.current.camStartY - dy / cam.pxPerMeter));
         return;
       }
     }
@@ -927,7 +938,13 @@ export default function App() {
       const engine = engineRef.current;
       if (!ptr || !engine) return;
       const worldPt = screenToWorld(ptr.clientX, ptr.clientY);
-      if (worldPt && worldPt.x >= 0 && worldPt.x <= WORLD_SIZE_M && worldPt.y >= 0 && worldPt.y <= WORLD_SIZE_M) {
+      if (
+        worldPt &&
+        worldPt.x >= 0 &&
+        worldPt.x <= engine.map.widthM &&
+        worldPt.y >= 0 &&
+        worldPt.y <= engine.map.heightM
+      ) {
         const rx = Math.round(worldPt.x);
         const ry = Math.round(worldPt.y);
         const key = `${rx}:${ry}:${mapTool}`;
@@ -959,7 +976,7 @@ export default function App() {
     const engine = engineRef.current;
     if (!engine || engine.isDayEnded) return;
     const pt = screenToWorld(e.clientX, e.clientY);
-    if (!pt || pt.x < 0 || pt.x > WORLD_SIZE_M || pt.y < 0 || pt.y > WORLD_SIZE_M) return;
+    if (!pt || pt.x < 0 || pt.x > engine.map.widthM || pt.y < 0 || pt.y > engine.map.heightM) return;
 
     if (mapTool === 'LIIKU') {
       engine.moveHunterTo(pt);
@@ -985,7 +1002,7 @@ export default function App() {
     const worldBeforeY = cam.centerY + (sy - rect.height / 2) / cam.pxPerMeter;
 
     const factor = e.deltaY < 0 ? 1.16 : 0.86;
-    const nextZoom = Math.max(0.22, Math.min(2.6, cam.pxPerMeter * factor));
+    const nextZoom = Math.max(0.15, Math.min(2.6, cam.pxPerMeter * factor));
     cam.pxPerMeter = nextZoom;
 
     cam.centerX = worldBeforeX - (sx - rect.width / 2) / nextZoom;
@@ -994,7 +1011,7 @@ export default function App() {
 
   const zoomBy = (factor: number) => {
     const cam = cameraRef.current;
-    cam.pxPerMeter = Math.max(0.22, Math.min(2.6, cam.pxPerMeter * factor));
+    cam.pxPerMeter = Math.max(0.15, Math.min(2.6, cam.pxPerMeter * factor));
   };
 
   const centerOnHunter = () => {
@@ -1011,7 +1028,8 @@ export default function App() {
     cameraRef.current.centerY = engine.dog.gpsPos.y;
   };
 
-  const handleStartGame = () => {
+  const handleStartGame = async () => {
+    if (isPreparingMap) return;
     userStartedHuntRef.current = true;
     soundRef.current?.init();
     const isCareer = playStyleRef.current === 'CAREER';
@@ -1019,6 +1037,13 @@ export default function App() {
     const curKennel = isCareer ? curCareer.kennel : singleKennelRef.current;
     const selectedKennelDog =
       curKennel.dogs.find((d) => d.id === curKennel.selectedDogId) ?? curKennel.dogs[0];
+
+    setIsPreparingMap(true);
+    try {
+      await preloadMapPreset(selectedMapId);
+    } finally {
+      setIsPreparingMap(false);
+    }
 
     activeHuntPlayStyleRef.current = playStyleRef.current;
     activeHuntCareerSeasonRef.current = isCareer ? curCareer.seasonNumber : undefined;
@@ -1076,9 +1101,10 @@ export default function App() {
     }
   };
 
-  const handleLoadScenario = (id: TestScenarioId) => {
+  const handleLoadScenario = async (id: TestScenarioId) => {
     userStartedHuntRef.current = true;
     if (!engineRef.current) {
+      await preloadMapPreset(selectedMapId);
       const curKennel =
         playStyleRef.current === 'CAREER' ? careerRef.current.kennel : singleKennelRef.current;
       const selectedKennelDog =
@@ -2093,6 +2119,7 @@ export default function App() {
           onImportFile={handleImportFile}
           onImportSession={restoreSavedSession}
           importFeedback={importFeedback}
+          isStarting={isPreparingMap}
           onStart={handleStartGame}
           onResume={hasActiveHunt ? () => setShowStartModal(false) : undefined}
           onOpenGuide={() => setShowGuideModal(true)}

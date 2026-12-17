@@ -6,6 +6,7 @@ import {
 } from './career';
 import { normalizeDogTraits } from './dogAi';
 import { DEFAULT_SIM_PARAMS, EngineSnapshot } from './engine';
+import { getKnownMapDimensions } from './hirvijahtiMapLoader';
 import { KennelState } from './kennel';
 import { WORLD_SIZE_M } from './terrain';
 import {
@@ -178,19 +179,30 @@ function finiteNum(val: unknown, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
-function sanitizeVec2(raw: unknown, fallback: Vec2 = { x: 1500, y: 1500 }): Vec2 {
+interface MapExtent {
+  widthM: number;
+  heightM: number;
+}
+
+const DEFAULT_EXTENT: MapExtent = { widthM: WORLD_SIZE_M, heightM: WORLD_SIZE_M };
+
+function sanitizeVec2(
+  raw: unknown,
+  fallback: Vec2 = { x: 1500, y: 1500 },
+  extent: MapExtent = DEFAULT_EXTENT
+): Vec2 {
   if (!raw || typeof raw !== 'object') return { ...fallback };
   const r = raw as Record<string, unknown>;
   const x = Number(r.x);
   const y = Number(r.y);
   if (!Number.isFinite(x) || !Number.isFinite(y)) return { ...fallback };
   return {
-    x: Math.max(0, Math.min(WORLD_SIZE_M, x)),
-    y: Math.max(0, Math.min(WORLD_SIZE_M, y)),
+    x: Math.max(0, Math.min(extent.widthM, x)),
+    y: Math.max(0, Math.min(extent.heightM, y)),
   };
 }
 
-function sanitizeVec2Array(raw: unknown, maxLen: number): Vec2[] {
+function sanitizeVec2Array(raw: unknown, maxLen: number, extent: MapExtent = DEFAULT_EXTENT): Vec2[] {
   if (!Array.isArray(raw)) return [];
   const start = raw.length > maxLen ? raw.length - maxLen : 0;
   const out: Vec2[] = [];
@@ -201,8 +213,8 @@ function sanitizeVec2Array(raw: unknown, maxLen: number): Vec2[] {
     const y = Number((pt as Record<string, unknown>).y);
     if (Number.isFinite(x) && Number.isFinite(y)) {
       out.push({
-        x: Math.max(0, Math.min(WORLD_SIZE_M, x)),
-        y: Math.max(0, Math.min(WORLD_SIZE_M, y)),
+        x: Math.max(0, Math.min(extent.widthM, x)),
+        y: Math.max(0, Math.min(extent.heightM, y)),
       });
     }
   }
@@ -212,7 +224,8 @@ function sanitizeVec2Array(raw: unknown, maxLen: number): Vec2[] {
 const VALID_MAP_IDS = new Set<MapPresetId>(['salokangas', 'peltokyla', 'poyrysjarvi', 'riihioja', 'kangasmaki']);
 const VALID_TERRAINS = new Set<TerrainType>([
   'KUUSIKKO', 'MANNIKKO', 'SEKAMETSA', 'TAIMIKKO', 'HAKKUU', 'PELTO',
-  'SUO', 'METSATIE', 'PELTOTIE', 'POLKU', 'OJA', 'VESI',
+  'SUO', 'SOISTUMA', 'KALLIO', 'TIE', 'METSATIE', 'PELTOTIE', 'POLKU',
+  'OJA', 'VESI', 'RAKENNUS', 'RAUTATIE',
 ]);
 const VALID_DOG_MODES = new Set<DogStateMode>([
   'KYTKETTYNA', 'VAPAA_HAKU', 'YOJALJEN_SELVITYS', 'YLOSOTTO', 'AJO',
@@ -394,15 +407,16 @@ function sanitizeParams(raw: unknown): SimulationParams {
   };
 }
 
-function sanitizeHareState(raw: unknown, idx: number): HareState | null {
+function sanitizeHareState(raw: unknown, idx: number, extent: MapExtent): HareState | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   if (!r.profile || typeof r.profile !== 'object') return null;
   const p = r.profile as Record<string, unknown>;
   const id = typeof p.id === 'string' && p.id.trim() ? p.id : `hare-${idx + 1}`;
-  const pos = sanitizeVec2(r.pos, { x: 1500, y: 1500 });
-  const homeCenter = sanitizeVec2(p.homeCenter, pos);
-  const secondaryCenter = sanitizeVec2(p.secondaryCenter, homeCenter);
+  const centerFallback = { x: extent.widthM * 0.5, y: extent.heightM * 0.5 };
+  const pos = sanitizeVec2(r.pos, centerFallback, extent);
+  const homeCenter = sanitizeVec2(p.homeCenter, pos, extent);
+  const secondaryCenter = sanitizeVec2(p.secondaryCenter, homeCenter, extent);
   const behavior: HareBehaviorState =
     typeof r.behavior === 'string' && VALID_HARE_BEHAVIORS.has(r.behavior as HareBehaviorState)
       ? (r.behavior as HareBehaviorState)
@@ -418,11 +432,11 @@ function sanitizeHareState(raw: unknown, idx: number): HareState | null {
       boldness: clamp01(p.boldness, 0.5),
       roadAffinity: clamp01(p.roadAffinity, 0.35),
       homeCenter,
-      homeRadius: Math.max(80, Math.min(1200, nonNegNum(p.homeRadius, 340))),
+      homeRadius: Math.max(80, Math.min(1400, nonNegNum(p.homeRadius, 340))),
       secondaryCenter,
-      feedingSpots: sanitizeVec2Array(p.feedingSpots, 20),
-      beddingSpots: sanitizeVec2Array(p.beddingSpots, 20),
-      denSpots: p.denSpots ? sanitizeVec2Array(p.denSpots, 10) : undefined,
+      feedingSpots: sanitizeVec2Array(p.feedingSpots, 20, extent),
+      beddingSpots: sanitizeVec2Array(p.beddingSpots, 20, extent),
+      denSpots: p.denSpots ? sanitizeVec2Array(p.denSpots, 10, extent) : undefined,
     },
     pos,
     heading: finiteNum(r.heading, 0),
@@ -430,10 +444,10 @@ function sanitizeHareState(raw: unknown, idx: number): HareState | null {
     behavior,
     energy: clamp01(r.energy, 1),
     stress: clamp01(r.stress, 0),
-    lastThreatPos: r.lastThreatPos ? sanitizeVec2(r.lastThreatPos, pos) : null,
+    lastThreatPos: r.lastThreatPos ? sanitizeVec2(r.lastThreatPos, pos, extent) : null,
     lastThreatTimeSec: finiteNum(r.lastThreatTimeSec, -9999),
-    targetPos: sanitizeVec2(r.targetPos, pos),
-    waypoints: sanitizeVec2Array(r.waypoints, 40),
+    targetPos: sanitizeVec2(r.targetPos, pos, extent),
+    waypoints: sanitizeVec2Array(r.waypoints, 40, extent),
     backtrackRemainingSec: nonNegNum(r.backtrackRemainingSec, 0),
     backtrackDir: r.backtrackDir && typeof r.backtrackDir === 'object'
       ? {
@@ -445,8 +459,8 @@ function sanitizeHareState(raw: unknown, idx: number): HareState | null {
     lastBacktrackTimeSec: finiteNum(r.lastBacktrackTimeSec, -9999),
     pauseRemainingSec: nonNegNum(r.pauseRemainingSec, 0),
     trailRecordTimer: nonNegNum(r.trailRecordTimer, 0),
-    truePath: sanitizeVec2Array(r.truePath, 25000),
-    nightPath: sanitizeVec2Array(r.nightPath, 3000),
+    truePath: sanitizeVec2Array(r.truePath, 25000, extent),
+    nightPath: sanitizeVec2Array(r.nightPath, 3000, extent),
     sightingsCount: Math.round(nonNegNum(r.sightingsCount, 0)),
     lastSightedSec: finiteNum(r.lastSightedSec, -9999),
     lastEncounterSec: finiteNum(r.lastEncounterSec, -9999),
@@ -469,7 +483,8 @@ function sanitizeHareState(raw: unknown, idx: number): HareState | null {
 }
 
 function sanitizeSnapshotDog(
-  raw: unknown
+  raw: unknown,
+  extent: MapExtent
 ): (Omit<DogState, 'visitedNodeIds'> & { visitedNodeIds: number[] }) | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
@@ -479,8 +494,8 @@ function sanitizeSnapshotDog(
   const traits = sanitizeTraits(r.traits, traitId);
   if (!traits) return null;
 
-  const pos = sanitizeVec2(r.pos, { x: 1500, y: 1500 });
-  const gpsPos = sanitizeVec2(r.gpsPos, pos);
+  const pos = sanitizeVec2(r.pos, { x: extent.widthM * 0.5, y: extent.heightM * 0.5 }, extent);
+  const gpsPos = sanitizeVec2(r.gpsPos, pos, extent);
   const mode: DogStateMode =
     typeof r.mode === 'string' && VALID_DOG_MODES.has(r.mode as DogStateMode)
       ? (r.mode as DogStateMode)
@@ -498,8 +513,8 @@ function sanitizeSnapshotDog(
     const timeSec = Number(p.timeSec);
     if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(timeSec)) {
       gpsTrack.push({
-        x: Math.max(0, Math.min(WORLD_SIZE_M, x)),
-        y: Math.max(0, Math.min(WORLD_SIZE_M, y)),
+        x: Math.max(0, Math.min(extent.widthM, x)),
+        y: Math.max(0, Math.min(extent.heightM, y)),
         timeSec: Math.max(0, timeSec),
         barkRate: nonNegNum(p.barkRate, 0),
       });
@@ -517,26 +532,26 @@ function sanitizeSnapshotDog(
     heading: finiteNum(r.heading, 0),
     speedMs: nonNegNum(r.speedMs, 0),
     fatigue: clamp01(r.fatigue, 0),
-    currentTarget: r.currentTarget ? sanitizeVec2(r.currentTarget, pos) : null,
-    lastStrongScentPos: r.lastStrongScentPos ? sanitizeVec2(r.lastStrongScentPos, pos) : null,
+    currentTarget: r.currentTarget ? sanitizeVec2(r.currentTarget, pos, extent) : null,
+    lastStrongScentPos: r.lastStrongScentPos ? sanitizeVec2(r.lastStrongScentPos, pos, extent) : null,
     lastStrongScentTimeSec: finiteNum(r.lastStrongScentTimeSec, -9999),
     activeHareId: typeof r.activeHareId === 'string' ? r.activeHareId : null,
     visitedNodeIds,
-    recentTrack: sanitizeVec2Array(r.recentTrack, 400),
-    truePath: sanitizeVec2Array(r.truePath, 30000),
-    searchCenter: sanitizeVec2(r.searchCenter, pos),
+    recentTrack: sanitizeVec2Array(r.recentTrack, 400, extent),
+    truePath: sanitizeVec2Array(r.truePath, 30000, extent),
+    searchCenter: sanitizeVec2(r.searchCenter, pos, extent),
     searchAngle: finiteNum(r.searchAngle, 0),
     searchRadius: Math.max(20, nonNegNum(r.searchRadius, 120)),
     lossStartTimeSec: finiteNum(r.lossStartTimeSec, 0),
     lossDurationSec: nonNegNum(r.lossDurationSec, 0),
     lossSearchRing: Math.round(nonNegNum(r.lossSearchRing, 0)),
-    lossOriginPos: r.lossOriginPos ? sanitizeVec2(r.lossOriginPos, pos) : null,
+    lossOriginPos: r.lossOriginPos ? sanitizeVec2(r.lossOriginPos, pos, extent) : null,
     lossReason: typeof r.lossReason === 'string' ? r.lossReason : '',
     recallOrdered: Boolean(r.recallOrdered),
     recallResistanceTimer: nonNegNum(r.recallResistanceTimer, 0),
     remuBurstRemainingSec: nonNegNum(r.remuBurstRemainingSec, 0),
     remuCooldownSec: nonNegNum(r.remuCooldownSec, 0),
-    releasePoint: r.releasePoint ? sanitizeVec2(r.releasePoint, pos) : null,
+    releasePoint: r.releasePoint ? sanitizeVec2(r.releasePoint, pos, extent) : null,
     perceivedScents: Array.isArray(r.perceivedScents) ? r.perceivedScents.slice(0, 12) : [],
     barkTimerSec: nonNegNum(r.barkTimerSec, 0),
     lastBarkTimeSec: finiteNum(r.lastBarkTimeSec, -9999),
@@ -555,17 +570,17 @@ function sanitizeSnapshotDog(
     bayedAnimalId: typeof r.bayedAnimalId === 'string' ? r.bayedAnimalId : null,
     bayStartTimeSec: r.bayStartTimeSec !== undefined ? nonNegNum(r.bayStartTimeSec, 0) : undefined,
     nightTrailStartTimeSec: r.nightTrailStartTimeSec !== undefined ? nonNegNum(r.nightTrailStartTimeSec, 0) : undefined,
-    nightTrailProgressPos: r.nightTrailProgressPos ? sanitizeVec2(r.nightTrailProgressPos, pos) : null,
+    nightTrailProgressPos: r.nightTrailProgressPos ? sanitizeVec2(r.nightTrailProgressPos, pos, extent) : null,
     nightTrailProgressTimeSec:
       r.nightTrailProgressTimeSec !== undefined ? nonNegNum(r.nightTrailProgressTimeSec, 0) : undefined,
-    nightTrailBreadcrumbs: r.nightTrailBreadcrumbs ? sanitizeVec2Array(r.nightTrailBreadcrumbs, 200) : undefined,
+    nightTrailBreadcrumbs: r.nightTrailBreadcrumbs ? sanitizeVec2Array(r.nightTrailBreadcrumbs, 200, extent) : undefined,
     nightTrailCastPhase:
       r.nightTrailCastPhase === 'WIDEN_CAST' || r.nightTrailCastPhase === 'FOLLOW'
         ? r.nightTrailCastPhase
         : undefined,
     nightTrailCastStartTimeSec:
       r.nightTrailCastStartTimeSec !== undefined ? nonNegNum(r.nightTrailCastStartTimeSec, 0) : undefined,
-    nightTrailCastOrigin: r.nightTrailCastOrigin ? sanitizeVec2(r.nightTrailCastOrigin, pos) : null,
+    nightTrailCastOrigin: r.nightTrailCastOrigin ? sanitizeVec2(r.nightTrailCastOrigin, pos, extent) : null,
     nightTrailCastAttempts:
       r.nightTrailCastAttempts !== undefined ? Math.round(nonNegNum(r.nightTrailCastAttempts, 0)) : undefined,
     nightTrailLastAgeSec:
@@ -574,7 +589,7 @@ function sanitizeSnapshotDog(
   };
 }
 
-function sanitizeHunterState(raw: unknown, fallbackPos: Vec2): HunterState {
+function sanitizeHunterState(raw: unknown, fallbackPos: Vec2, extent: MapExtent): HunterState {
   if (!raw || typeof raw !== 'object') {
     return {
       pos: { ...fallbackPos },
@@ -588,12 +603,12 @@ function sanitizeHunterState(raw: unknown, fallbackPos: Vec2): HunterState {
     };
   }
   const r = raw as Record<string, unknown>;
-  const pos = sanitizeVec2(r.pos, fallbackPos);
-  const path = sanitizeVec2Array(r.path, 20000);
+  const pos = sanitizeVec2(r.pos, fallbackPos, extent);
+  const path = sanitizeVec2Array(r.path, 20000, extent);
   if (path.length === 0) path.push({ ...pos });
   return {
     pos,
-    targetPos: r.targetPos ? sanitizeVec2(r.targetPos, pos) : null,
+    targetPos: r.targetPos ? sanitizeVec2(r.targetPos, pos, extent) : null,
     heading: finiteNum(r.heading, 0),
     speedMs: nonNegNum(r.speedMs, 0),
     isWaiting: typeof r.isWaiting === 'boolean' ? r.isWaiting : true,
@@ -603,7 +618,7 @@ function sanitizeHunterState(raw: unknown, fallbackPos: Vec2): HunterState {
   };
 }
 
-function sanitizeScentSnapshot(raw: unknown): { nextNodeId: number; nodes: unknown[][] } {
+function sanitizeScentSnapshot(raw: unknown, extent: MapExtent): { nextNodeId: number; nodes: unknown[][] } {
   if (!raw || typeof raw !== 'object') {
     return { nextNodeId: 1, nodes: [] };
   }
@@ -637,8 +652,8 @@ function sanitizeScentSnapshot(raw: unknown): { nextNodeId: number; nodes: unkno
     validNodes.push([
       id,
       String(row[1] ?? 'hare-1'),
-      Math.max(0, Math.min(WORLD_SIZE_M, x)),
-      Math.max(0, Math.min(WORLD_SIZE_M, y)),
+      Math.max(0, Math.min(extent.widthM, x)),
+      Math.max(0, Math.min(extent.heightM, y)),
       createdAtSec,
       Math.max(0, Math.min(5, baseStrength)),
       terrain,
@@ -656,20 +671,23 @@ export function sanitizeEngineSnapshot(raw: unknown): EngineSnapshot | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
 
-  const dog = sanitizeSnapshotDog(r.dog);
+  const mapId = sanitizeMapId(r.mapId);
+  const extent = getKnownMapDimensions(mapId);
+
+  const dog = sanitizeSnapshotDog(r.dog, extent);
   if (!dog) return null;
 
   if (!Array.isArray(r.hares)) return null;
   const hares = r.hares
-    .map((h, idx) => sanitizeHareState(h, idx))
+    .map((h, idx) => sanitizeHareState(h, idx, extent))
     .filter((h): h is HareState => h !== null);
   if (hares.length === 0) return null;
 
   const mode: HuntMode = r.mode === 'AJOKOE' ? 'AJOKOE' : 'METSASTYS';
   const weather = sanitizeWeatherPreset(r.weather);
   const params = sanitizeParams(r.params);
-  const hunter = sanitizeHunterState(r.hunter, dog.pos);
-  const scent = sanitizeScentSnapshot(r.scent);
+  const hunter = sanitizeHunterState(r.hunter, dog.pos, extent);
+  const scent = sanitizeScentSnapshot(r.scent, extent);
 
   const rawStats = r.stats && typeof r.stats === 'object' ? (r.stats as Record<string, unknown>) : {};
   const stats: EngineSnapshot['stats'] = {
@@ -711,7 +729,7 @@ export function sanitizeEngineSnapshot(raw: unknown): EngineSnapshot | null {
   return {
     mode,
     seed: Math.round(finiteNum(r.seed, 194501)),
-    mapId: sanitizeMapId(r.mapId),
+    mapId,
     rngState: (Math.round(finiteNum(r.rngState, 1)) >>> 0) || 1,
     weather,
     params,
@@ -749,12 +767,13 @@ export function sanitizeSavedSession(raw: unknown): SavedSession | null {
   const engineSnapshot = sanitizeEngineSnapshot(r.engineSnapshot);
   if (!engineSnapshot) return null;
 
+  const extent = getKnownMapDimensions(engineSnapshot.mapId ?? 'salokangas');
   const rawCam = r.camera && typeof r.camera === 'object' ? (r.camera as Record<string, unknown>) : null;
   const camera: CameraState = rawCam
     ? {
-        centerX: Math.max(0, Math.min(WORLD_SIZE_M, finiteNum(rawCam.centerX, engineSnapshot.hunter.pos.x))),
-        centerY: Math.max(0, Math.min(WORLD_SIZE_M, finiteNum(rawCam.centerY, engineSnapshot.hunter.pos.y))),
-        pxPerMeter: Math.max(0.22, Math.min(2.6, finiteNum(rawCam.pxPerMeter, 0.58))),
+        centerX: Math.max(0, Math.min(extent.widthM, finiteNum(rawCam.centerX, engineSnapshot.hunter.pos.x))),
+        centerY: Math.max(0, Math.min(extent.heightM, finiteNum(rawCam.centerY, engineSnapshot.hunter.pos.y))),
+        pxPerMeter: Math.max(0.15, Math.min(2.6, finiteNum(rawCam.pxPerMeter, 0.58))),
       }
     : {
         centerX: engineSnapshot.hunter.pos.x,

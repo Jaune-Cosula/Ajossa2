@@ -46,6 +46,7 @@ interface StartModalProps {
   onImportFile: (file: File) => void;
   onImportSession: (session: SavedSession, activeDog?: KennelDog) => void;
   importFeedback?: { ok: boolean; text: string } | null;
+  isStarting?: boolean;
   onStart: () => void;
   onResume?: () => void;
   onOpenGuide?: () => void;
@@ -79,6 +80,7 @@ export const StartModal: React.FC<StartModalProps> = ({
   onImportFile,
   onImportSession,
   importFeedback,
+  isStarting,
   onStart,
   onResume,
   onOpenGuide,
@@ -663,10 +665,15 @@ export const StartModal: React.FC<StartModalProps> = ({
             )}
             <button
               type="button"
+              disabled={isStarting}
               onClick={onStart}
-              className="w-full rounded-lg bg-[#2F5233] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#254229] sm:w-auto whitespace-nowrap"
+              className="w-full rounded-lg bg-[#2F5233] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#254229] disabled:opacity-60 sm:w-auto whitespace-nowrap"
             >
-              {selectedMode === 'AJOKOE'
+              {isStarting
+                ? lang === 'en'
+                  ? 'Loading map...'
+                  : 'Ladataan karttaa...'
+                : selectedMode === 'AJOKOE'
                 ? t.startTrialBtn(selectedKennelDog.traits.name)
                 : t.startHuntBtn(selectedKennelDog.traits.name)}
             </button>

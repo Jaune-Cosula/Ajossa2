@@ -82,8 +82,8 @@ export const GuideModal: React.FC<GuideModalProps> = ({ onClose }) => {
             <SectionBlock title={isEn ? 'What is Ajossa?' : 'Mikä on Ajossa?'}>
               <p>
                 {isEn
-                  ? 'Ajossa is a realistic Finnish hound hunting and field-trial simulator set in 3 × 3 km topographic terrain. Before you arrive at dawn, wildlife feeds during the night (starting at 02:30), laying genuine scent trails across forests, mires, ditches, and fields before bedding down for the day.'
-                  : 'Ajossa on realistinen suomalainen ajokoirametsästys- ja ajokoesimulaattori 3 × 3 km kokoisessa maastossa. Ennen saapumistasi aamulla riista ruokailee yöllä (klo 02:30 alkaen) ja jättää maastoon aidot, ajan ja sään mukana haalistuvat yöjäljet ennen päivämakuulle asettumista.'}
+                  ? 'Ajossa is a realistic Finnish hound hunting and field-trial simulator set in 3 × 3 – 5 × 5 km topographic terrain. Before you arrive at dawn, wildlife feeds during the night (starting at 02:30), laying genuine scent trails across forests, mires, ditches, and fields before bedding down for the day.'
+                  : 'Ajossa on realistinen suomalainen ajokoirametsästys- ja ajokoesimulaattori 3 × 3 – 5 × 5 km kokoisessa maastossa. Ennen saapumistasi aamulla riista ruokailee yöllä (klo 02:30 alkaen) ja jättää maastoon aidot, ajan ja sään mukana haalistuvat yöjäljet ennen päivämakuulle asettumista.'}
               </p>
               <p>
                 {isEn
@@ -187,7 +187,7 @@ export const GuideModal: React.FC<GuideModalProps> = ({ onClose }) => {
       case 'terrain':
         return (
           <div className="space-y-3">
-            <SectionBlock title={isEn ? 'Five 3 × 3 km Maps' : 'Viisi 3 × 3 km kartta-aluetta'}>
+            <SectionBlock title={isEn ? 'Five Hunting Maps (3 × 3 – 5 × 5 km)' : 'Viisi kartta-aluetta (3 × 3 – 5 × 5 km)'}>
               <ul className="list-disc space-y-1 pl-4">
                 <li>
                   <strong>Salokangas:</strong>{' '}
@@ -208,10 +208,10 @@ export const GuideModal: React.FC<GuideModalProps> = ({ onClose }) => {
                     : 'Rakennettu aidosta MML 10 m korkeusmallista (L4414): Vohlanmäen ja Palomäen (80,0 m) selänteet, Hilsdalin, Vehkomaan ja Jokirannan pellot sekä Pyöräsuon, Sammalsuon ja Pöyryssuon suot Pöyrysjärvineen (61,4 m).'}
                 </li>
                 <li>
-                  <strong>Riihioja:</strong>{' '}
+                  <strong>Riihioja (5 × 5 km):</strong>{' '}
                   {isEn
-                    ? 'Village fields around Riihioja and Männistönkulma, drained Järvisuo and Pyöräsuo mires, steep Heimonkangas, Supanmäki, Tinginkallio, and Kortesuonkallio ridges, and road 11869.'
-                    : 'Riihiojan ja Männistönkulman peltoaukeat, ojitetut Järvisuo ja Pyöräsuo, jyrkät Heimonkankaan, Supanmäen, Tinginkallion ja Kortesuonkallion selänteet sekä tie 11869.'}
+                    ? 'Authentic 1:1 MML topographic map pack (L4414L, 5 × 5 km): Pöyrysjärvi and Pöyryssuo, Männistönkulma, Riihioja, Soidinsuo, and Pakaan asema with real roads, railway, ditches, lakes, and rocky ridges.'
+                    : 'Aito 1:1 MML-maastokarttapaketti (5 × 5 km, L4414L): Pöyrysjärvi ja Pöyryssuo, Männistönkulma, Riihioja, Soidinsuo ja Pakaan asema teineen, rautateineen, ojineen ja kallioselänteineen.'}
                 </li>
                 <li>
                   <strong>Kangasmäki:</strong>{' '}

@@ -331,14 +331,23 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
     if (d > 4) {
       dog.heading = Math.atan2(dy, dx);
       dog.speedMs = Math.min(2.6, d * 1.1);
-      dog.pos.x += (dx / d) * dog.speedMs * dtSec;
-      dog.pos.y += (dy / d) * dog.speedMs * dtSec;
+      const cand = {
+        x: dog.pos.x + (dx / d) * dog.speedMs * dtSec,
+        y: dog.pos.y + (dy / d) * dog.speedMs * dtSec,
+      };
+      dog.pos = map.isPosBlocked(cand, weather.snowDepthCm)
+        ? map.findNearestPassablePoint(cand, weather.snowDepthCm, 12, hunterPos)
+        : cand;
     } else {
       dog.speedMs = 0;
     }
     dog.perceivedScents = [];
     dog.currentTarget = null;
     return;
+  }
+
+  if (map.isPosBlocked(dog.pos, weather.snowDepthCm)) {
+    dog.pos = map.findNearestPassablePoint(dog.pos, weather.snowDepthCm, 12);
   }
 
   // 2. Kutsuttu luokse (tottelevaisuus vs metsästysvietti)
@@ -381,9 +390,14 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
     fatigueFactor;
 
   const baseThreshold = Math.max(0.02, (0.095 - dog.traits.jaljenvainu * 0.055) / dogNoseMult);
-  // Tie- ja estetyöskentely helpottaa heikon jäljen poimimista tieltä, peltotieltä ja ojalta
+  // Tie- ja estetyöskentely helpottaa heikon jäljen poimimista tieltä, peltotieltä, ratapenkalla ja ojalta
   const roadSkill = dog.traits.tietyoskentely ?? (dog.traits.jaljenvainu + dog.traits.hukkatyoskentely) * 0.5;
-  const isRoadOrDitch = curTerrain === 'METSATIE' || curTerrain === 'PELTOTIE' || curTerrain === 'OJA';
+  const isRoadOrDitch =
+    curTerrain === 'TIE' ||
+    curTerrain === 'METSATIE' ||
+    curTerrain === 'PELTOTIE' ||
+    curTerrain === 'OJA' ||
+    curTerrain === 'RAUTATIE';
   const roadThresholdBonus = isRoadOrDitch ? 1.12 - roadSkill * 0.38 : 1.0;
   // Kovassa ajovauhdissa hyvin heikot hajut (kuten tie/oja) jäävät helpommin huomaamatta kuin hitaassa hukkatyössä
   const minDetectThreshold =
@@ -688,7 +702,7 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
         const denAge = timeSec - (chased.wentToDenAtSec ?? timeSec);
         if (denAge < 22) {
           // Muutama luolahaukahdus luolan suulla ennen jättöä
-          moveDogToward(dog, chased.pos, 1.5, dtSec, map);
+          moveDogToward(dog, chased.pos, 1.5, dtSec, map, weather.snowDepthCm);
           dog.barkTimerSec -= dtSec;
           if (dog.barkTimerSec <= 0) {
             emitDogBark(dog, timeSec, 0.72, 0, onBark);
@@ -736,13 +750,18 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
       // Koiran liikehdintä 4–8 m etäisyydellä pysäytetyn supin ympärillä
       dog.searchAngle = (Number.isFinite(dog.searchAngle) ? dog.searchAngle : 0) + dtSec * 0.45;
       const orbitDist = 5.5;
-      const targetPos = map.clampToWorld({
-        x: bayed.pos.x + Math.cos(dog.searchAngle) * orbitDist,
-        y: bayed.pos.y + Math.sin(dog.searchAngle) * orbitDist,
-      });
+      const targetPos = map.findNearestPassablePoint(
+        {
+          x: bayed.pos.x + Math.cos(dog.searchAngle) * orbitDist,
+          y: bayed.pos.y + Math.sin(dog.searchAngle) * orbitDist,
+        },
+        weather.snowDepthCm,
+        12,
+        dog.pos
+      );
       dog.currentTarget = targetPos;
       const distToOrbit = Math.hypot(targetPos.x - dog.pos.x, targetPos.y - dog.pos.y);
-      moveDogToward(dog, targetPos, distToOrbit > 8 ? 3.4 : 1.35, dtSec, map);
+      moveDogToward(dog, targetPos, distToOrbit > 8 ? 3.4 : 1.35, dtSec, map, weather.snowDepthCm);
       dog.heading = Math.atan2(bayed.pos.y - dog.pos.y, bayed.pos.x - dog.pos.x);
 
       // Tiheä paikallaan pysyvä seisontahaukku
@@ -833,18 +852,23 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
           // Käy tarkistamassa ohjaajan suuntaa
           const toHunter = Math.atan2(hunterPos.y - dog.pos.y, hunterPos.x - dog.pos.x);
           const pullDist = Math.min(distToHunter * 0.6, 180);
-          dog.currentTarget = map.clampToWorld({
-            x: dog.pos.x + Math.cos(toHunter + rng.range(-0.4, 0.4)) * pullDist,
-            y: dog.pos.y + Math.sin(toHunter + rng.range(-0.4, 0.4)) * pullDist,
-          });
+          dog.currentTarget = map.findNearestPassablePoint(
+            {
+              x: dog.pos.x + Math.cos(toHunter + rng.range(-0.4, 0.4)) * pullDist,
+              y: dog.pos.y + Math.sin(toHunter + rng.range(-0.4, 0.4)) * pullDist,
+            },
+            weather.snowDepthCm,
+            12,
+            dog.pos
+          );
         } else {
-          dog.currentTarget = pickPromisingSearchTarget(dog, hunterPos, searchMaxR, map, rng);
+          dog.currentTarget = pickPromisingSearchTarget(dog, hunterPos, searchMaxR, map, rng, weather.snowDepthCm);
         }
       }
 
       const searchBase = 1.55 + dog.traits.ilmavainu * 0.72 + dog.traits.haunTehokkuus * 0.35;
       const desiredSpeed = Math.min(5.2, searchBase * props.dogSpeedMult * openSurge * fatigueFactor);
-      moveDogToward(dog, dog.currentTarget, desiredSpeed, dtSec, map);
+      moveDogToward(dog, dog.currentTarget, desiredSpeed, dtSec, map, weather.snowDepthCm);
       break;
     }
 
@@ -944,16 +968,21 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
           const ringIdx = Math.min(ringRadii.length - 1, Math.floor((castElapsed / Math.max(1, castMaxSec)) * ringRadii.length));
           const rad = ringRadii[ringIdx];
           dog.searchAngle = (Number.isFinite(dog.searchAngle) ? dog.searchAngle : 0) + (Math.PI * 2) / 5 + rng.range(-0.25, 0.25);
-          dog.currentTarget = map.clampToWorld({
-            x: castOrigin.x + Math.cos(dog.searchAngle) * rad,
-            y: castOrigin.y + Math.sin(dog.searchAngle) * rad,
-          });
+          dog.currentTarget = map.findNearestPassablePoint(
+            {
+              x: castOrigin.x + Math.cos(dog.searchAngle) * rad,
+              y: castOrigin.y + Math.sin(dog.searchAngle) * rad,
+            },
+            weather.snowDepthCm,
+            12,
+            dog.pos
+          );
         }
         const widenSpeed = Math.min(
           5.2,
           (2.15 + dog.traits.ilmavainu * 0.55 + dog.traits.haunTehokkuus * 0.35) * props.dogSpeedMult * openSurge * fatigueFactor
         );
-        moveDogToward(dog, dog.currentTarget, widenSpeed, dtSec, map);
+        moveDogToward(dog, dog.currentTarget, widenSpeed, dtSec, map, weather.snowDepthCm);
         break;
       }
 
@@ -1006,15 +1035,20 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
         const center = dog.lastStrongScentPos ?? dog.pos;
         const remuRadius = 48 + dog.traits.ilmavainu * 48;
         dog.searchAngle += dtSec * (1.25 + dog.traits.ajonopeus * 0.45);
-        dog.currentTarget = map.clampToWorld({
-          x: center.x + Math.cos(dog.searchAngle) * remuRadius,
-          y: center.y + Math.sin(dog.searchAngle) * remuRadius,
-        });
+        dog.currentTarget = map.findNearestPassablePoint(
+          {
+            x: center.x + Math.cos(dog.searchAngle) * remuRadius,
+            y: center.y + Math.sin(dog.searchAngle) * remuRadius,
+          },
+          weather.snowDepthCm,
+          12,
+          dog.pos
+        );
         const remuSpeed = Math.min(
           5.3,
           (2.9 + dog.traits.ajonopeus * 0.9) * props.dogSpeedMult * openSurge * fatigueFactor
         );
-        moveDogToward(dog, dog.currentTarget, remuSpeed, dtSec, map);
+        moveDogToward(dog, dog.currentTarget, remuSpeed, dtSec, map, weather.snowDepthCm);
 
         if (dog.remuBurstRemainingSec <= 0) {
           onEvent?.('KOIRA', `${dog.traits.name} palasi tarkempaan yöjäljen selvitykseen.`, true);
@@ -1034,7 +1068,7 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
         const trackBase = 1.25 + (1 - dog.traits.ajovarmuus) * 0.45 + dog.traits.ilmavainu * 0.42;
         const supiNightMult = isSupiNight ? 1.24 : 1.0;
         const workSpeed = Math.min(5.2, trackBase * supiNightMult * props.dogSpeedMult * openSurge * fatigueFactor);
-        moveDogToward(dog, dog.currentTarget, workSpeed, dtSec, map);
+        moveDogToward(dog, dog.currentTarget, workSpeed, dtSec, map, weather.snowDepthCm);
 
         // Herättelyhaukku yöjäljellä riippuu haukkuherkkyydestä, rehellisyydestä ja jäljen tuoreudesta
         const honesty = dog.traits.rehellisyys ?? 0.78;
@@ -1066,12 +1100,17 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
           dog.searchAngle += dtSec * 1.5;
           const center = dog.lastStrongScentPos ?? dog.pos;
           const r = 24 + sinceLast * 1.1;
-          dog.currentTarget = map.clampToWorld({
-            x: center.x + Math.cos(dog.searchAngle) * r,
-            y: center.y + Math.sin(dog.searchAngle) * r,
-          });
+          dog.currentTarget = map.findNearestPassablePoint(
+            {
+              x: center.x + Math.cos(dog.searchAngle) * r,
+              y: center.y + Math.sin(dog.searchAngle) * r,
+            },
+            weather.snowDepthCm,
+            12,
+            dog.pos
+          );
           const castSpeed = Math.min(4.5, 1.85 * props.dogSpeedMult * openSurge * fatigueFactor);
-          moveDogToward(dog, dog.currentTarget, castSpeed, dtSec, map);
+          moveDogToward(dog, dog.currentTarget, castSpeed, dtSec, map, weather.snowDepthCm);
         }
       }
       break;
@@ -1094,7 +1133,7 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
         (2.65 + dog.traits.ajonopeus * 0.95) * (isSupiJump ? 1.22 : 1.0) * props.dogSpeedMult * openSurge * fatigueFactor
       );
       if (dog.currentTarget) {
-        moveDogToward(dog, dog.currentTarget, jumpSpeed, dtSec, map);
+        moveDogToward(dog, dog.currentTarget, jumpSpeed, dtSec, map, weather.snowDepthCm);
       }
 
       dog.barkTimerSec -= dtSec;
@@ -1168,7 +1207,7 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
         const closeBoost = (0.75 + dog.traits.ajonopeus * 0.45) * Math.pow(freshness, 1.15);
         const maxDriveCap = isSupiTrail ? 6.6 : 5.8;
         const driveSpeed = Math.min(maxDriveCap, (lagBase + closeBoost) * supiPaceMult * props.dogSpeedMult * openSurge * fatigueFactor);
-        moveDogToward(dog, dog.currentTarget, driveSpeed, dtSec, map);
+        moveDogToward(dog, dog.currentTarget, driveSpeed, dtSec, map, weather.snowDepthCm);
 
         // Ajohaukun tiheys riippuu jäljen tuoreudesta, haukkuherkkyydestä ja kertovuudesta.
         // Ajetun jäniksen <= 5 min (300 s) vanhalla jäljellä koira antaa ajohaukkua eikä putoa selvitystilaan.
@@ -1215,10 +1254,14 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
       } else {
         // Jälki katkesi! Määritä luonnollinen syy hukalle kehittäjätilaan
         let reason = 'Jälki katkesi tai heikkeni yli koiran vainukynnyksen';
-        if (curTerrain === 'METSATIE') {
+        if (curTerrain === 'TIE') {
+          reason = 'Jälki katosi tiellä';
+        } else if (curTerrain === 'METSATIE') {
           reason = 'Jälki katosi metsätiellä';
         } else if (curTerrain === 'PELTOTIE') {
           reason = 'Jälki katosi peltotiellä';
+        } else if (curTerrain === 'RAUTATIE') {
+          reason = 'Jälki katosi ratapenkalla';
         } else if (curTerrain === 'OJA') {
           reason = 'Jälki katkesi ojan ylityksessä';
         } else if (rawScents.some((r) => r.node.isBacktrack)) {
@@ -1235,7 +1278,7 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
             y: dog.pos.y + Math.sin(dog.heading) * 18,
           });
           const overshootSpeed = Math.min(5.0, (2.1 + dog.traits.ajonopeus * 0.8) * props.dogSpeedMult * openSurge * fatigueFactor);
-          moveDogToward(dog, overshootPt, overshootSpeed, dtSec, map);
+          moveDogToward(dog, overshootPt, overshootSpeed, dtSec, map, weather.snowDepthCm);
         }
       }
       break;
@@ -1324,7 +1367,7 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
           // Koira sai vainun sivummalta -> juokse ensin lähimmän jälkikohdan päälle ennen uutta ajoa!
           dog.currentTarget = { x: closestPerceived.x, y: closestPerceived.y };
           const approachSpeed = Math.min(4.6, (1.75 + dog.traits.hukkatyoskentely * 0.65) * props.dogSpeedMult * openSurge * fatigueFactor);
-          moveDogToward(dog, dog.currentTarget, approachSpeed, dtSec, map);
+          moveDogToward(dog, dog.currentTarget, approachSpeed, dtSec, map, weather.snowDepthCm);
           break;
         }
       }
@@ -1373,15 +1416,20 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
           dog.searchAngle = (Number.isFinite(dog.searchAngle) ? dog.searchAngle : 0) + (Math.PI * 2) / 5 + rng.range(-0.25, 0.25);
           dog.lossSearchRing++;
 
-          dog.currentTarget = map.clampToWorld({
-            x: origin.x + Math.cos(dog.searchAngle) * rad,
-            y: origin.y + Math.sin(dog.searchAngle) * rad,
-          });
+          dog.currentTarget = map.findNearestPassablePoint(
+            {
+              x: origin.x + Math.cos(dog.searchAngle) * rad,
+              y: origin.y + Math.sin(dog.searchAngle) * rad,
+            },
+            weather.snowDepthCm,
+            12,
+            dog.pos
+          );
         }
       }
 
       const workSpeed = Math.min(4.6, (1.55 + dog.traits.ilmavainu * 0.55 + skill * 0.35) * props.dogSpeedMult * openSurge * fatigueFactor);
-      moveDogToward(dog, dog.currentTarget, workSpeed, dtSec, map);
+      moveDogToward(dog, dog.currentTarget, workSpeed, dtSec, map, weather.snowDepthCm);
 
       // Epärehellinen tai hyvin herkkä koira voi antaa hukalla yksittäisiä haukahduksia (ajolöysyysriski!)
       // Rehellinen koira (rehellisyys >= 0.74 ja haukkuherkkyys <= 0.80) työskentelee hukalla äänettömästi.
@@ -1408,7 +1456,7 @@ export function stepDog(dog: DogState, ctx: DogStepContext): void {
       } else {
         dog.currentTarget = { ...targetReturn };
         const returnSpeed = Math.min(5.0, (2.3 + dog.traits.kestavyys * 0.5) * props.dogSpeedMult * openSurge * fatigueFactor);
-        moveDogToward(dog, dog.currentTarget, returnSpeed, dtSec, map);
+        moveDogToward(dog, dog.currentTarget, returnSpeed, dtSec, map, weather.snowDepthCm);
       }
       break;
     }
@@ -1486,7 +1534,8 @@ function abandonNightTrailToNewSearch(
       x: origin.x + Math.cos(angle) * dist,
       y: origin.y + Math.sin(angle) * dist,
     });
-    if (map.getTerrainAt(cand.x, cand.y) === 'VESI') continue;
+    const candTerrain = map.getTerrainAt(cand.x, cand.y);
+    if (candTerrain === 'VESI' || candTerrain === 'RAKENNUS' || candTerrain === 'RAUTATIE') continue;
     const distFromHunter = Math.hypot(cand.x - hunterPos.x, cand.y - hunterPos.y);
     const props = map.getPropertiesAt(cand.x, cand.y);
     const inRangeBonus = distFromHunter <= searchMaxR ? 1.2 : -0.8;
@@ -1539,16 +1588,24 @@ function transitionDogMode(
 
 function getOpenTerrainSpeedSurge(terrain: TerrainType): number {
   switch (terrain) {
+    case 'TIE':
+      return 1.48;
     case 'METSATIE':
       return 1.45;
     case 'PELTOTIE':
       return 1.38;
+    case 'RAUTATIE':
+      return 1.28;
     case 'PELTO':
       return 1.25;
     case 'HAKKUU':
       return 1.22;
+    case 'KALLIO':
+      return 1.18;
     case 'POLKU':
       return 1.12;
+    case 'SOISTUMA':
+      return 0.95;
     default:
       return 1.0;
   }
@@ -1577,7 +1634,8 @@ function pickPromisingSearchTarget(
   hunterPos: Vec2,
   maxRadius: number,
   map: WorldMap,
-  rng: SeededRandom
+  rng: SeededRandom,
+  snowDepthCm = 0
 ): Vec2 {
   let bestTarget: Vec2 | null = null;
   let bestScore = -Infinity;
@@ -1591,7 +1649,8 @@ function pickPromisingSearchTarget(
     });
     const distFromHunter = Math.hypot(cand.x - hunterPos.x, cand.y - hunterPos.y);
     if (distFromHunter > maxRadius) continue;
-    if (map.getTerrainAt(cand.x, cand.y) === 'VESI') continue;
+    const candTerrain = map.getTerrainAt(cand.x, cand.y);
+    if (map.isTerrainBlocked(candTerrain, snowDepthCm) || candTerrain === 'RAUTATIE') continue;
 
     const props = map.getPropertiesAt(cand.x, cand.y);
     // Koira hakeutuu tehokkaammin kuusikoihin, taimikoihin ja sekametsiin
@@ -1605,19 +1664,46 @@ function pickPromisingSearchTarget(
 
   if (!bestTarget) {
     const backToHunter = Math.atan2(hunterPos.y - dog.pos.y, hunterPos.x - dog.pos.x);
-    return map.clampToWorld({
-      x: dog.pos.x + Math.cos(backToHunter + rng.range(-0.5, 0.5)) * 120,
-      y: dog.pos.y + Math.sin(backToHunter + rng.range(-0.5, 0.5)) * 120,
-    });
+    return map.findNearestPassablePoint(
+      {
+        x: dog.pos.x + Math.cos(backToHunter + rng.range(-0.5, 0.5)) * 120,
+        y: dog.pos.y + Math.sin(backToHunter + rng.range(-0.5, 0.5)) * 120,
+      },
+      snowDepthCm,
+      12,
+      dog.pos
+    );
   }
   return bestTarget;
 }
 
-function moveDogToward(dog: DogState, target: Vec2, speedMs: number, dtSec: number, map: WorldMap): void {
-  const dx = target.x - dog.pos.x;
-  const dy = target.y - dog.pos.y;
+function moveDogToward(
+  dog: DogState,
+  target: Vec2,
+  speedMs: number,
+  dtSec: number,
+  map: WorldMap,
+  snowDepthCm = 0
+): void {
+  if (map.isPosBlocked(dog.pos, snowDepthCm)) {
+    dog.pos = map.findNearestPassablePoint(dog.pos, snowDepthCm, 12);
+  }
+
+  const safeTarget = map.findNearestPassablePoint(target, snowDepthCm, 12, dog.pos);
+  const totalDist = Math.hypot(safeTarget.x - dog.pos.x, safeTarget.y - dog.pos.y);
+  if (totalDist < 1.0) {
+    dog.speedMs = 0;
+    return;
+  }
+
+  const steerTarget = map.getSteeredWaypoint('dog', dog.pos, safeTarget, snowDepthCm, 12);
+  const dx = steerTarget.x - dog.pos.x;
+  const dy = steerTarget.y - dog.pos.y;
   const dist = Math.hypot(dx, dy);
-  if (dist < 1.0) {
+  if (dist < 0.5) {
+    if (!map.isPosBlocked(steerTarget, snowDepthCm)) {
+      dog.pos = { ...steerTarget };
+    }
     dog.speedMs = 0;
     return;
   }
@@ -1630,10 +1716,57 @@ function moveDogToward(dog: DogState, target: Vec2, speedMs: number, dtSec: numb
   dog.heading += diff * Math.min(1, dtSec * 4.5);
 
   const step = Math.min(dist, speedMs * dtSec);
-  const next = map.clampToWorld({
-    x: dog.pos.x + (dx / dist) * step,
-    y: dog.pos.y + (dy / dist) * step,
-  });
+  const ux = dx / dist;
+  const uy = dy / dist;
+
+  let next = map.clampToWorld(
+    {
+      x: dog.pos.x + ux * step,
+      y: dog.pos.y + uy * step,
+    },
+    12
+  );
+
+  if (map.isPosBlocked(next, snowDepthCm)) {
+    const slideX = map.clampToWorld({ x: dog.pos.x + ux * step, y: dog.pos.y }, 12);
+    const slideY = map.clampToWorld({ x: dog.pos.x, y: dog.pos.y + uy * step }, 12);
+    if (Math.abs(ux) >= 0.3 && !map.isPosBlocked(slideX, snowDepthCm)) {
+      next = slideX;
+    } else if (Math.abs(uy) >= 0.3 && !map.isPosBlocked(slideY, snowDepthCm)) {
+      next = slideY;
+    } else {
+      let resolved: Vec2 | null = null;
+      for (const ang of [
+        Math.PI / 4,
+        -Math.PI / 4,
+        Math.PI / 2,
+        -Math.PI / 2,
+        (3 * Math.PI) / 4,
+        -(3 * Math.PI) / 4,
+        Math.PI,
+      ]) {
+        const ca = Math.cos(ang);
+        const sa = Math.sin(ang);
+        const cand = map.clampToWorld(
+          {
+            x: dog.pos.x + (ux * ca - uy * sa) * step * 0.85,
+            y: dog.pos.y + (ux * sa + uy * ca) * step * 0.85,
+          },
+          12
+        );
+        if (!map.isPosBlocked(cand, snowDepthCm)) {
+          resolved = cand;
+          break;
+        }
+      }
+      if (!resolved) {
+        dog.speedMs = 0;
+        return;
+      }
+      next = resolved;
+    }
+  }
+
   dog.pos = next;
   dog.speedMs = speedMs;
 }

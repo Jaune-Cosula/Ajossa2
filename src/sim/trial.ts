@@ -292,9 +292,15 @@ export function stepTrial(trial: TrialLiveState, ctx: TrialStepContext): void {
 
         heat.approvedDriveSec += dtSec;
 
-        // Tarkkaile tien/ojan työskentelyä ajossa
+        // Tarkkaile tien/ojan/radan työskentelyä ajossa
         const terrain = map.getTerrainAt(dog.pos.x, dog.pos.y);
-        if (terrain === 'METSATIE' || terrain === 'PELTOTIE' || terrain === 'OJA') {
+        if (
+          terrain === 'TIE' ||
+          terrain === 'METSATIE' ||
+          terrain === 'PELTOTIE' ||
+          terrain === 'RAUTATIE' ||
+          terrain === 'OJA'
+        ) {
           trial.roadWorkSuccesses += dtSec * 0.2;
         }
 
@@ -344,7 +350,13 @@ export function stepTrial(trial: TrialLiveState, ctx: TrialStepContext): void {
         if (prevGap <= TRIAL_SHORT_LOSS_SEC && trial.currentGapSec > TRIAL_SHORT_LOSS_SEC) {
           trial.currentGapIsLoss = true;
           const terrain = map.getTerrainAt(dog.pos.x, dog.pos.y);
-          if (terrain === 'METSATIE' || terrain === 'PELTOTIE' || terrain === 'OJA') {
+          if (
+            terrain === 'TIE' ||
+            terrain === 'METSATIE' ||
+            terrain === 'PELTOTIE' ||
+            terrain === 'RAUTATIE' ||
+            terrain === 'OJA'
+          ) {
             trial.roadWorkLosses++;
           }
         }

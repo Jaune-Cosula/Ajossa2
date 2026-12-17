@@ -4,6 +4,7 @@ import {
   KANGASMAKI_ELEV_BASE_M,
   KANGASMAKI_ELEV_STEP_M,
 } from './kangasmakiRealData';
+import { getCachedMapForPreset, LoadedHirvijahtiMap } from './hirvijahtiMapLoader';
 import {
   POYRYSJARVI_COVER_RLE,
   POYRYSJARVI_ELEV_B64,
@@ -43,9 +44,9 @@ export const MAP_PRESETS: MapPreset[] = [
   {
     id: 'riihioja',
     nameFi: 'Riihioja',
-    subtitleFi: 'Kyläpeltoja, suonotkoja ja kallioharjanteita',
+    subtitleFi: '5 × 5 km aito MML-maasto · pellot, suot ja kalliot',
     descriptionFi:
-      'Riihiojan ja Männistönkulman peltoaukeat, ojitetut Järvisuo ja Pyöräsuo, Heimonkankaan, Supanmäen, Tinginkallion ja Kortesuonkallion selänteet sekä tie 11869.',
+      'Aito 1:1 MML-maastokarttapaketti (5 × 5 km, L4414L): Pöyrysjärvi ja Pöyryssuo, Männistönkulma, Riihioja, Soidinsuo ja Pakaan asema teineen, rautateineen, ojineen ja kallioselänteineen.',
   },
   {
     id: 'kangasmaki',
@@ -62,16 +63,23 @@ export function getMapPreset(id?: MapPresetId): MapPreset {
 
 export interface PolylineFeature {
   id: string;
-  kind: 'METSATIE' | 'PELTOTIE' | 'POLKU' | 'OJA';
+  kind: 'TIE' | 'METSATIE' | 'PELTOTIE' | 'POLKU' | 'OJA' | 'RAUTATIE';
   nameFi?: string;
   points: Vec2[];
   widthM: number;
+}
+
+export interface PolygonFeature {
+  id: string;
+  kind: 'VESI' | 'RAKENNUS' | 'KALLIO';
+  rings: Vec2[][];
 }
 
 export interface NamedPlace {
   name: string;
   kind: 'ALUE' | 'SUO' | 'KANGAS' | 'PELTO' | 'VESI';
   pos: Vec2;
+  importance?: number;
   spotHeight?: string;
   spotPos?: Vec2;
 }
@@ -83,47 +91,219 @@ export interface DenSite {
 }
 
 /**
- * Koko 3 × 3 km suomalainen metsästysalue.
- * Suunniteltu modulaariseksi, jotta uusia karttoja tai proseduraalisia generaattoreita voidaan lisätä helposti.
+ * Suomalainen metsästysalue (oletuksena 3 × 3 km proseduraalisilla kartoilla,
+ * tai 1:1 dynaamisesti karttapaketin mitoilla esim. 5 × 5 km Riihiojalla).
  */
 export class WorldMap {
   readonly seed: number;
   readonly presetId: MapPresetId;
   readonly presetNameFi: string;
-  readonly sizeM = WORLD_SIZE_M;
-  readonly cellSizeM = CELL_SIZE_M;
-  readonly gridDim = GRID_DIM;
+  readonly widthM: number;
+  readonly heightM: number;
+  readonly sizeM: number;
+  readonly cellSizeM: number;
+  readonly gridX: number;
+  readonly gridY: number;
+  readonly gridDim: number;
+  readonly isRealMapPack: boolean;
 
-  readonly baseCells: TerrainType[]; // 200 * 200
-  readonly elevation: Float32Array;  // 200 * 200 (metreinä 95 - 165 m)
+  readonly baseCells: TerrainType[];
+  readonly elevation: Float32Array;
   readonly roads: PolylineFeature[] = [];
   readonly paths: PolylineFeature[] = [];
   readonly ditches: PolylineFeature[] = [];
+  readonly railways: PolylineFeature[] = [];
+  readonly waterPolygons: PolygonFeature[] = [];
+  readonly rockPolygons: PolygonFeature[] = [];
+  readonly buildings: PolygonFeature[] = [];
   readonly places: NamedPlace[] = [];
   readonly denSites: DenSite[] = [];
 
-  constructor(seed: number, presetId: MapPresetId = 'salokangas') {
+  private astarRunId = 1;
+  private astarG: Float32Array | null = null;
+  private astarParent: Int32Array | null = null;
+  private astarStamp: Uint32Array | null = null;
+  private astarClosed: Uint32Array | null = null;
+  private astarHeapIdx: Int32Array | null = null;
+  private astarHeapF: Float32Array | null = null;
+  private routeCache = new Map<
+    string,
+    { goalGx: number; goalGy: number; snowFrozen: boolean; waypoints: Vec2[]; idx: number }
+  >();
+
+  constructor(seed: number, presetId: MapPresetId = 'salokangas', loadedPack?: LoadedHirvijahtiMap | null) {
     this.seed = seed;
     const preset = getMapPreset(presetId);
     this.presetId = preset.id;
     this.presetNameFi = preset.nameFi;
-    this.baseCells = new Array<TerrainType>(GRID_DIM * GRID_DIM);
-    this.elevation = new Float32Array(GRID_DIM * GRID_DIM);
-    if (this.presetId === 'peltokyla') {
-      this.generatePeltokyla(seed);
-    } else if (this.presetId === 'poyrysjarvi') {
-      this.generatePoyrysjarvi(seed);
-    } else if (this.presetId === 'riihioja') {
-      this.generateRiihioja(seed);
-    } else if (this.presetId === 'kangasmaki') {
-      this.generateKangasmaki(seed);
+
+    const pack = loadedPack ?? getCachedMapForPreset(this.presetId);
+    if (pack && pack.gridX > 0 && pack.gridY > 0) {
+      this.cellSizeM = pack.cellSizeM;
+      this.gridX = pack.gridX;
+      this.gridY = pack.gridY;
+      this.gridDim = pack.gridX;
+      this.widthM = pack.widthM;
+      this.heightM = pack.heightM;
+      this.sizeM = Math.max(pack.widthM, pack.heightM);
+      this.isRealMapPack = true;
+      this.baseCells = new Array<TerrainType>(this.gridX * this.gridY);
+      this.elevation = new Float32Array(this.gridX * this.gridY);
+      this.loadFromHirvijahtiPack(pack, seed);
     } else {
-      this.generateSalokangas(seed);
+      this.cellSizeM = CELL_SIZE_M;
+      this.gridX = GRID_DIM;
+      this.gridY = GRID_DIM;
+      this.gridDim = GRID_DIM;
+      this.widthM = WORLD_SIZE_M;
+      this.heightM = WORLD_SIZE_M;
+      this.sizeM = WORLD_SIZE_M;
+      this.isRealMapPack = false;
+      this.baseCells = new Array<TerrainType>(GRID_DIM * GRID_DIM);
+      this.elevation = new Float32Array(GRID_DIM * GRID_DIM);
+      if (this.presetId === 'peltokyla') {
+        this.generatePeltokyla(seed);
+      } else if (this.presetId === 'poyrysjarvi') {
+        this.generatePoyrysjarvi(seed);
+      } else if (this.presetId === 'riihioja') {
+        this.generateRiihioja(seed);
+      } else if (this.presetId === 'kangasmaki') {
+        this.generateKangasmaki(seed);
+      } else {
+        this.generateSalokangas(seed);
+      }
     }
   }
 
   private idx(gx: number, gy: number): number {
-    return gy * GRID_DIM + gx;
+    return gy * this.gridX + gx;
+  }
+
+  private loadFromHirvijahtiPack(pack: LoadedHirvijahtiMap, seed: number): void {
+    const total = this.gridX * this.gridY;
+    for (let i = 0; i < total; i++) {
+      this.baseCells[i] = pack.baseCells[i] ?? 'SEKAMETSA';
+      this.elevation[i] = pack.elevation[i] ?? 65;
+    }
+
+    for (const r of pack.roads) {
+      this.roads.push({
+        id: r.id,
+        kind: r.kind === 'TIE' || r.kind === 'METSATIE' ? r.kind : 'PELTOTIE',
+        nameFi: r.nameFi,
+        points: r.points.map((p) => ({ ...p })),
+        widthM: r.widthM,
+      });
+    }
+    for (const p of pack.paths) {
+      this.paths.push({
+        id: p.id,
+        kind: 'POLKU',
+        nameFi: p.nameFi,
+        points: p.points.map((pt) => ({ ...pt })),
+        widthM: p.widthM,
+      });
+    }
+    for (const d of pack.ditches) {
+      this.ditches.push({
+        id: d.id,
+        kind: 'OJA',
+        points: d.points.map((pt) => ({ ...pt })),
+        widthM: d.widthM,
+      });
+    }
+    for (const rw of pack.railways) {
+      this.railways.push({
+        id: rw.id,
+        kind: 'RAUTATIE',
+        nameFi: rw.nameFi,
+        points: rw.points.map((pt) => ({ ...pt })),
+        widthM: rw.widthM,
+      });
+    }
+    for (const wp of pack.waterPolygons) {
+      this.waterPolygons.push({
+        id: wp.id,
+        kind: 'VESI',
+        rings: wp.rings.map((ring) => ring.map((pt) => ({ ...pt }))),
+      });
+    }
+    for (const rp of pack.rockPolygons) {
+      this.rockPolygons.push({
+        id: rp.id,
+        kind: 'KALLIO',
+        rings: rp.rings.map((ring) => ring.map((pt) => ({ ...pt }))),
+      });
+    }
+    for (const bp of pack.buildings) {
+      this.buildings.push({
+        id: bp.id,
+        kind: 'RAKENNUS',
+        rings: bp.rings.map((ring) => ring.map((pt) => ({ ...pt }))),
+      });
+    }
+    for (const pl of pack.places) {
+      this.places.push({
+        name: pl.name,
+        kind: pl.kind,
+        pos: { ...pl.pos },
+        importance: pl.importance,
+      });
+    }
+
+    // Johda luontaiset pienpetojen piilopaikat kalliomuodostelmista, rakennusten laidoilta, metsäharjanteilta ja tierummuilta
+    const rng = new SeededRandom(seed ^ 0x9e3779b9);
+    const addDenIfSpaced = (kindFi: DenSite['kindFi'], rawPos: Vec2, minSpacingM = 520) => {
+      const clamped = this.clampToWorld(rawPos, 160);
+      const t = this.getTerrainAt(clamped.x, clamped.y);
+      if (t === 'VESI' || t === 'RAKENNUS' || t === 'TIE' || t === 'RAUTATIE') return;
+      if (this.denSites.some((d) => Math.hypot(d.pos.x - clamped.x, d.pos.y - clamped.y) < minSpacingM)) {
+        return;
+      }
+      this.denSites.push({
+        id: `den-pack-${this.denSites.length + 1}`,
+        kindFi,
+        pos: clamped,
+      });
+    };
+
+    if (this.rockPolygons.length > 0) {
+      for (let i = 0; i < 6 && this.denSites.length < 3; i++) {
+        const rock = this.rockPolygons[Math.floor(rng.next() * this.rockPolygons.length)];
+        const pt = rock.rings[0]?.[0];
+        if (pt) {
+          addDenIfSpaced('Louhikko', { x: pt.x + rng.range(-25, 25), y: pt.y + rng.range(-25, 25) });
+        }
+      }
+    }
+
+    const spruceHills = this.sampleTerrainPositions('KUUSIKKO', 8);
+    if (spruceHills.length > 0) {
+      for (let i = 0; i < 8 && this.denSites.length < 6; i++) {
+        const sp = spruceHills[Math.floor(rng.next() * spruceHills.length)];
+        addDenIfSpaced('Pesäluola', sp);
+      }
+    }
+
+    if (this.buildings.length > 0) {
+      for (let i = 0; i < 8 && this.denSites.length < 8; i++) {
+        const b = this.buildings[Math.floor(rng.next() * this.buildings.length)];
+        const pt = b.rings[0]?.[0];
+        if (pt) {
+          addDenIfSpaced('Ladon alus', { x: pt.x + rng.range(-38, 38), y: pt.y + rng.range(-38, 38) });
+        }
+      }
+    }
+
+    if (this.roads.length > 0) {
+      for (let i = 0; i < 8 && this.denSites.length < 10; i++) {
+        const r = this.roads[Math.floor(rng.next() * this.roads.length)];
+        const pt = r.points[Math.floor(r.points.length * 0.5)];
+        if (pt) {
+          addDenIfSpaced('Rumpu', { x: pt.x + rng.range(-18, 18), y: pt.y + rng.range(-18, 18) });
+        }
+      }
+    }
   }
 
   private generateSalokangas(seed: number): void {
@@ -1667,16 +1847,16 @@ export class WorldMap {
 
   private stampPond(cx: number, cy: number, rx: number, ry: number, seed: number): void {
     const noise = new ValueNoise2D(seed);
-    const maxR = Math.max(rx, ry) + CELL_SIZE_M * 2;
-    const minGx = Math.max(0, Math.floor((cx - maxR) / CELL_SIZE_M));
-    const maxGx = Math.min(GRID_DIM - 1, Math.ceil((cx + maxR) / CELL_SIZE_M));
-    const minGy = Math.max(0, Math.floor((cy - maxR) / CELL_SIZE_M));
-    const maxGy = Math.min(GRID_DIM - 1, Math.ceil((cy + maxR) / CELL_SIZE_M));
+    const maxR = Math.max(rx, ry) + this.cellSizeM * 2;
+    const minGx = Math.max(0, Math.floor((cx - maxR) / this.cellSizeM));
+    const maxGx = Math.min(this.gridX - 1, Math.ceil((cx + maxR) / this.cellSizeM));
+    const minGy = Math.max(0, Math.floor((cy - maxR) / this.cellSizeM));
+    const maxGy = Math.min(this.gridY - 1, Math.ceil((cy + maxR) / this.cellSizeM));
 
     for (let gy = minGy; gy <= maxGy; gy++) {
       for (let gx = minGx; gx <= maxGx; gx++) {
-        const wx = (gx + 0.5) * CELL_SIZE_M;
-        const wy = (gy + 0.5) * CELL_SIZE_M;
+        const wx = (gx + 0.5) * this.cellSizeM;
+        const wy = (gy + 0.5) * this.cellSizeM;
         const dx = (wx - cx) / rx;
         const dy = (wy - cy) / ry;
         const wobble = (noise.sample(wx / 75, wy / 75) - 0.5) * 0.55;
@@ -1716,16 +1896,16 @@ export class WorldMap {
   ): void {
     const cos = Math.cos(rot);
     const sin = Math.sin(rot);
-    const maxR = Math.hypot(halfW, halfH) + CELL_SIZE_M;
-    const minGx = Math.max(0, Math.floor((cx - maxR) / CELL_SIZE_M));
-    const maxGx = Math.min(GRID_DIM - 1, Math.ceil((cx + maxR) / CELL_SIZE_M));
-    const minGy = Math.max(0, Math.floor((cy - maxR) / CELL_SIZE_M));
-    const maxGy = Math.min(GRID_DIM - 1, Math.ceil((cy + maxR) / CELL_SIZE_M));
+    const maxR = Math.hypot(halfW, halfH) + this.cellSizeM;
+    const minGx = Math.max(0, Math.floor((cx - maxR) / this.cellSizeM));
+    const maxGx = Math.min(this.gridX - 1, Math.ceil((cx + maxR) / this.cellSizeM));
+    const minGy = Math.max(0, Math.floor((cy - maxR) / this.cellSizeM));
+    const maxGy = Math.min(this.gridY - 1, Math.ceil((cy + maxR) / this.cellSizeM));
 
     for (let gy = minGy; gy <= maxGy; gy++) {
       for (let gx = minGx; gx <= maxGx; gx++) {
-        const wx = (gx + 0.5) * CELL_SIZE_M - cx;
-        const wy = (gy + 0.5) * CELL_SIZE_M - cy;
+        const wx = (gx + 0.5) * this.cellSizeM - cx;
+        const wy = (gy + 0.5) * this.cellSizeM - cy;
         const lx = wx * cos + wy * sin;
         const ly = -wx * sin + wy * cos;
         // Hieman pyöristetyt pellonkulmat
@@ -1741,16 +1921,16 @@ export class WorldMap {
   private stampEllipse(cx: number, cy: number, rx: number, ry: number, rot: number, kind: TerrainType): void {
     const cos = Math.cos(rot);
     const sin = Math.sin(rot);
-    const maxR = Math.max(rx, ry) + CELL_SIZE_M;
-    const minGx = Math.max(0, Math.floor((cx - maxR) / CELL_SIZE_M));
-    const maxGx = Math.min(GRID_DIM - 1, Math.ceil((cx + maxR) / CELL_SIZE_M));
-    const minGy = Math.max(0, Math.floor((cy - maxR) / CELL_SIZE_M));
-    const maxGy = Math.min(GRID_DIM - 1, Math.ceil((cy + maxR) / CELL_SIZE_M));
+    const maxR = Math.max(rx, ry) + this.cellSizeM;
+    const minGx = Math.max(0, Math.floor((cx - maxR) / this.cellSizeM));
+    const maxGx = Math.min(this.gridX - 1, Math.ceil((cx + maxR) / this.cellSizeM));
+    const minGy = Math.max(0, Math.floor((cy - maxR) / this.cellSizeM));
+    const maxGy = Math.min(this.gridY - 1, Math.ceil((cy + maxR) / this.cellSizeM));
 
     for (let gy = minGy; gy <= maxGy; gy++) {
       for (let gx = minGx; gx <= maxGx; gx++) {
-        const wx = (gx + 0.5) * CELL_SIZE_M - cx;
-        const wy = (gy + 0.5) * CELL_SIZE_M - cy;
+        const wx = (gx + 0.5) * this.cellSizeM - cx;
+        const wy = (gy + 0.5) * this.cellSizeM - cy;
         const lx = wx * cos + wy * sin;
         const ly = -wx * sin + wy * cos;
         if ((lx * lx) / (rx * rx) + (ly * ly) / (ry * ry) <= 1.0) {
@@ -1766,15 +1946,15 @@ export class WorldMap {
       for (let i = 0; i < f.points.length - 1; i++) {
         const a = f.points[i];
         const b = f.points[i + 1];
-        const minX = Math.max(0, Math.floor((Math.min(a.x, b.x) - halfW) / CELL_SIZE_M));
-        const maxX = Math.min(GRID_DIM - 1, Math.ceil((Math.max(a.x, b.x) + halfW) / CELL_SIZE_M));
-        const minY = Math.max(0, Math.floor((Math.min(a.y, b.y) - halfW) / CELL_SIZE_M));
-        const maxY = Math.min(GRID_DIM - 1, Math.ceil((Math.max(a.y, b.y) + halfW) / CELL_SIZE_M));
+        const minX = Math.max(0, Math.floor((Math.min(a.x, b.x) - halfW) / this.cellSizeM));
+        const maxX = Math.min(this.gridX - 1, Math.ceil((Math.max(a.x, b.x) + halfW) / this.cellSizeM));
+        const minY = Math.max(0, Math.floor((Math.min(a.y, b.y) - halfW) / this.cellSizeM));
+        const maxY = Math.min(this.gridY - 1, Math.ceil((Math.max(a.y, b.y) + halfW) / this.cellSizeM));
 
         for (let gy = minY; gy <= maxY; gy++) {
           for (let gx = minX; gx <= maxX; gx++) {
-            const px = (gx + 0.5) * CELL_SIZE_M;
-            const py = (gy + 0.5) * CELL_SIZE_M;
+            const px = (gx + 0.5) * this.cellSizeM;
+            const py = (gy + 0.5) * this.cellSizeM;
             if (distToSegment(px, py, a.x, a.y, b.x, b.y) <= halfW) {
               this.baseCells[this.idx(gx, gy)] = kind;
             }
@@ -1785,8 +1965,8 @@ export class WorldMap {
   }
 
   getTerrainAt(x: number, y: number): TerrainType {
-    const gx = Math.max(0, Math.min(GRID_DIM - 1, Math.floor(x / CELL_SIZE_M)));
-    const gy = Math.max(0, Math.min(GRID_DIM - 1, Math.floor(y / CELL_SIZE_M)));
+    const gx = Math.max(0, Math.min(this.gridX - 1, Math.floor(x / this.cellSizeM)));
+    const gy = Math.max(0, Math.min(this.gridY - 1, Math.floor(y / this.cellSizeM)));
     return this.baseCells[this.idx(gx, gy)];
   }
 
@@ -1795,8 +1975,8 @@ export class WorldMap {
   }
 
   getElevationAt(x: number, y: number): number {
-    const gx = Math.max(0, Math.min(GRID_DIM - 1, Math.floor(x / CELL_SIZE_M)));
-    const gy = Math.max(0, Math.min(GRID_DIM - 1, Math.floor(y / CELL_SIZE_M)));
+    const gx = Math.max(0, Math.min(this.gridX - 1, Math.floor(x / this.cellSizeM)));
+    const gy = Math.max(0, Math.min(this.gridY - 1, Math.floor(y / this.cellSizeM)));
     return this.elevation[this.idx(gx, gy)];
   }
 
@@ -1993,12 +2173,12 @@ export class WorldMap {
    */
   sampleTerrainPositions(kind: TerrainType, strideCells = 4): Vec2[] {
     const out: Vec2[] = [];
-    for (let gy = 2; gy < GRID_DIM - 2; gy += strideCells) {
-      for (let gx = 2; gx < GRID_DIM - 2; gx += strideCells) {
+    for (let gy = 2; gy < this.gridY - 2; gy += strideCells) {
+      for (let gx = 2; gx < this.gridX - 2; gx += strideCells) {
         if (this.baseCells[this.idx(gx, gy)] === kind) {
           out.push({
-            x: (gx + 0.5) * CELL_SIZE_M,
-            y: (gy + 0.5) * CELL_SIZE_M,
+            x: (gx + 0.5) * this.cellSizeM,
+            y: (gy + 0.5) * this.cellSizeM,
           });
         }
       }
@@ -2013,7 +2193,7 @@ export class WorldMap {
         const a = (i / 8) * Math.PI * 2;
         const sx = pos.x + Math.cos(a) * r;
         const sy = pos.y + Math.sin(a) * r;
-        if (sx >= 0 && sx <= this.sizeM && sy >= 0 && sy <= this.sizeM) {
+        if (sx >= 0 && sx <= this.widthM && sy >= 0 && sy <= this.heightM) {
           if (this.getTerrainAt(sx, sy) === kind) return true;
         }
       }
@@ -2058,6 +2238,12 @@ export class WorldMap {
     let nearCorridorLabelFi: string | null = null;
     if (terrain === 'VESI') {
       nearCorridorLabelFi = 'Lammen / vesistön ranta';
+    } else if (terrain === 'RAKENNUS' || this.hasTerrainNearby(clamped, 'RAKENNUS', 38)) {
+      nearCorridorLabelFi = 'Pihapiirin ja rakennuksen reunama';
+    } else if (terrain === 'RAUTATIE' || this.hasTerrainNearby(clamped, 'RAUTATIE', 40)) {
+      nearCorridorLabelFi = 'Rautatien penkka / ylityslinja';
+    } else if (terrain === 'TIE' || this.hasTerrainNearby(clamped, 'TIE', 42)) {
+      nearCorridorLabelFi = 'Päätien reuna / ylityslinja';
     } else if (terrain === 'PELTOTIE' || this.hasTerrainNearby(clamped, 'PELTOTIE', 42)) {
       nearCorridorLabelFi = 'Peltotien reuna / ylityslinja';
     } else if (terrain === 'METSATIE' || nearRoad) {
@@ -2090,12 +2276,388 @@ export class WorldMap {
   }
 
   clampToWorld(pos: Vec2, margin = 35): Vec2 {
-    const x = Number.isFinite(pos.x) ? pos.x : this.sizeM * 0.5;
-    const y = Number.isFinite(pos.y) ? pos.y : this.sizeM * 0.5;
+    const x = Number.isFinite(pos.x) ? pos.x : this.widthM * 0.5;
+    const y = Number.isFinite(pos.y) ? pos.y : this.heightM * 0.5;
     return {
-      x: Math.max(margin, Math.min(this.sizeM - margin, x)),
-      y: Math.max(margin, Math.min(this.sizeM - margin, y)),
+      x: Math.max(margin, Math.min(this.widthM - margin, x)),
+      y: Math.max(margin, Math.min(this.heightM - margin, y)),
     };
+  }
+
+  isTerrainBlocked(terrain: TerrainType, snowDepthCm = 0): boolean {
+    return terrain === 'RAKENNUS' || (snowDepthCm < 5 && terrain === 'VESI');
+  }
+
+  isPosBlocked(pos: Vec2, snowDepthCm = 0): boolean {
+    return this.isTerrainBlocked(this.getTerrainAt(pos.x, pos.y), snowDepthCm);
+  }
+
+  /**
+   * Palauttaa lähimmän kulkukelpoisen pisteen, jos annettu piste osuu rakennukseen tai avoveteen.
+   */
+  findNearestPassablePoint(
+    pos: Vec2,
+    snowDepthCm = 0,
+    margin = 25,
+    fromPos?: Vec2,
+    maxRadiusM = 280
+  ): Vec2 {
+    const clamped = this.clampToWorld(pos, margin);
+    if (!this.isPosBlocked(clamped, snowDepthCm)) {
+      return clamped;
+    }
+
+    const cgx = Math.max(0, Math.min(this.gridX - 1, Math.floor(clamped.x / this.cellSizeM)));
+    const cgy = Math.max(0, Math.min(this.gridY - 1, Math.floor(clamped.y / this.cellSizeM)));
+    const maxCells = Math.max(2, Math.ceil(maxRadiusM / this.cellSizeM));
+    const inset = Math.min(2.5, this.cellSizeM * 0.22);
+
+    let bestPt: Vec2 | null = null;
+    let bestScore = Infinity;
+    let foundRing = -1;
+
+    for (let r = 1; r <= maxCells; r++) {
+      if (foundRing >= 0 && r > foundRing + 1) break;
+      const minGx = Math.max(0, cgx - r);
+      const maxGx = Math.min(this.gridX - 1, cgx + r);
+      const minGy = Math.max(0, cgy - r);
+      const maxGy = Math.min(this.gridY - 1, cgy + r);
+
+      for (let gy = minGy; gy <= maxGy; gy++) {
+        for (let gx = minGx; gx <= maxGx; gx++) {
+          if (Math.max(Math.abs(gx - cgx), Math.abs(gy - cgy)) !== r) continue;
+          if (this.isTerrainBlocked(this.baseCells[this.idx(gx, gy)], snowDepthCm)) continue;
+
+          const x0 = gx * this.cellSizeM + inset;
+          const x1 = (gx + 1) * this.cellSizeM - inset;
+          const y0 = gy * this.cellSizeM + inset;
+          const y1 = (gy + 1) * this.cellSizeM - inset;
+          const cand = this.clampToWorld(
+            {
+              x: Math.max(x0, Math.min(x1, clamped.x)),
+              y: Math.max(y0, Math.min(y1, clamped.y)),
+            },
+            margin
+          );
+          if (this.isPosBlocked(cand, snowDepthCm)) continue;
+
+          const d2 = (cand.x - clamped.x) ** 2 + (cand.y - clamped.y) ** 2;
+          const fromBias = fromPos ? ((cand.x - fromPos.x) ** 2 + (cand.y - fromPos.y) ** 2) * 0.04 : 0;
+          const score = d2 + fromBias;
+          if (score < bestScore) {
+            bestScore = score;
+            bestPt = cand;
+            if (foundRing < 0) foundRing = r;
+          }
+        }
+      }
+    }
+
+    return bestPt ?? clamped;
+  }
+
+  /**
+   * Tarkistaa supercover-tyyppisesti, onko suora linja vapaa rakennuksista ja avovedestä (ilman kulmanleikkausta).
+   */
+  hasClearPath(from: Vec2, to: Vec2, snowDepthCm = 0, maxCheckDistM?: number): boolean {
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 0.5) return !this.isPosBlocked(to, snowDepthCm);
+
+    const checkDist = maxCheckDistM !== undefined ? Math.min(dist, maxCheckDistM) : dist;
+    const stepM = Math.min(3.5, this.cellSizeM * 0.25);
+    const ux = dx / dist;
+    const uy = dy / dist;
+
+    let prevGx = Math.max(0, Math.min(this.gridX - 1, Math.floor(from.x / this.cellSizeM)));
+    let prevGy = Math.max(0, Math.min(this.gridY - 1, Math.floor(from.y / this.cellSizeM)));
+
+    const steps = Math.max(1, Math.ceil(checkDist / stepM));
+    for (let i = 1; i <= steps; i++) {
+      const s = Math.min(checkDist, (i / steps) * checkDist);
+      const px = from.x + ux * s;
+      const py = from.y + uy * s;
+      const gx = Math.max(0, Math.min(this.gridX - 1, Math.floor(px / this.cellSizeM)));
+      const gy = Math.max(0, Math.min(this.gridY - 1, Math.floor(py / this.cellSizeM)));
+      if (this.isTerrainBlocked(this.baseCells[this.idx(gx, gy)], snowDepthCm)) {
+        return false;
+      }
+      if (gx !== prevGx && gy !== prevGy) {
+        if (
+          this.isTerrainBlocked(this.baseCells[this.idx(gx, prevGy)], snowDepthCm) ||
+          this.isTerrainBlocked(this.baseCells[this.idx(prevGx, gy)], snowDepthCm)
+        ) {
+          return false;
+        }
+      }
+      prevGx = gx;
+      prevGy = gy;
+    }
+    return true;
+  }
+
+  private ensurePathBuffers(): void {
+    const total = this.gridX * this.gridY;
+    if (!this.astarG || this.astarG.length !== total) {
+      this.astarG = new Float32Array(total);
+      this.astarParent = new Int32Array(total);
+      this.astarStamp = new Uint32Array(total);
+      this.astarClosed = new Uint32Array(total);
+      this.astarHeapIdx = new Int32Array(total);
+      this.astarHeapF = new Float32Array(total);
+    }
+  }
+
+  /**
+   * Palauttaa seuraavan esteettömän välietapin kohti tavoitetta (ohittaa rakennukset ja sulaveden A*-reitityksellä).
+   */
+  getSteeredWaypoint(agentKey: string, from: Vec2, goal: Vec2, snowDepthCm = 0, margin = 12): Vec2 {
+    const safeGoal = this.findNearestPassablePoint(goal, snowDepthCm, margin, from);
+    const dist = Math.hypot(safeGoal.x - from.x, safeGoal.y - from.y);
+    if (dist < 1.5) {
+      this.routeCache.delete(agentKey);
+      return safeGoal;
+    }
+
+    const snowFrozen = snowDepthCm >= 5;
+    const goalGx = Math.max(0, Math.min(this.gridX - 1, Math.floor(safeGoal.x / this.cellSizeM)));
+    const goalGy = Math.max(0, Math.min(this.gridY - 1, Math.floor(safeGoal.y / this.cellSizeM)));
+
+    const cached = this.routeCache.get(agentKey);
+    if (
+      cached &&
+      cached.snowFrozen === snowFrozen &&
+      Math.abs(cached.goalGx - goalGx) <= 1 &&
+      Math.abs(cached.goalGy - goalGy) <= 1 &&
+      cached.waypoints.length > 0
+    ) {
+      while (
+        cached.idx < cached.waypoints.length - 1 &&
+        (Math.hypot(from.x - cached.waypoints[cached.idx].x, from.y - cached.waypoints[cached.idx].y) <
+          this.cellSizeM * 0.7 ||
+          this.hasClearPath(from, cached.waypoints[cached.idx + 1], snowDepthCm))
+      ) {
+        cached.idx++;
+      }
+      if (cached.idx >= cached.waypoints.length - 1 && this.hasClearPath(from, safeGoal, snowDepthCm, 260)) {
+        this.routeCache.delete(agentKey);
+        return safeGoal;
+      }
+      const wp = cached.waypoints[cached.idx];
+      if (this.hasClearPath(from, wp, snowDepthCm)) {
+        return wp;
+      }
+    }
+
+    if (this.hasClearPath(from, safeGoal, snowDepthCm, 260)) {
+      this.routeCache.delete(agentKey);
+      return safeGoal;
+    }
+
+    const startGx = Math.max(0, Math.min(this.gridX - 1, Math.floor(from.x / this.cellSizeM)));
+    const startGy = Math.max(0, Math.min(this.gridY - 1, Math.floor(from.y / this.cellSizeM)));
+    if (startGx === goalGx && startGy === goalGy) {
+      return safeGoal;
+    }
+
+    this.ensurePathBuffers();
+    const gArr = this.astarG!;
+    const parentArr = this.astarParent!;
+    const stampArr = this.astarStamp!;
+    const closedArr = this.astarClosed!;
+    const heapIdx = this.astarHeapIdx!;
+    const heapF = this.astarHeapF!;
+
+    this.astarRunId++;
+    if (this.astarRunId >= 0x7fffffff) {
+      stampArr.fill(0);
+      closedArr.fill(0);
+      this.astarRunId = 1;
+    }
+    const runId = this.astarRunId;
+
+    const octileH = (gx: number, gy: number): number => {
+      const adx = Math.abs(gx - goalGx);
+      const ady = Math.abs(gy - goalGy);
+      const mn = adx < ady ? adx : ady;
+      const mx = adx > ady ? adx : ady;
+      return (mx - mn + mn * Math.SQRT2) * 1.001;
+    };
+
+    const startIdx = this.idx(startGx, startGy);
+    const goalIdx = this.idx(goalGx, goalGy);
+
+    let heapSize = 0;
+    const heapPush = (nodeIdx: number, fVal: number) => {
+      let i = heapSize++;
+      heapIdx[i] = nodeIdx;
+      heapF[i] = fVal;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (heapF[p] <= heapF[i]) break;
+        const ti = heapIdx[p];
+        const tf = heapF[p];
+        heapIdx[p] = heapIdx[i];
+        heapF[p] = heapF[i];
+        heapIdx[i] = ti;
+        heapF[i] = tf;
+        i = p;
+      }
+    };
+    const heapPop = (): number => {
+      const top = heapIdx[0];
+      heapSize--;
+      if (heapSize > 0) {
+        heapIdx[0] = heapIdx[heapSize];
+        heapF[0] = heapF[heapSize];
+        let i = 0;
+        while (true) {
+          const l = i * 2 + 1;
+          const r = l + 1;
+          let smallest = i;
+          if (l < heapSize && heapF[l] < heapF[smallest]) smallest = l;
+          if (r < heapSize && heapF[r] < heapF[smallest]) smallest = r;
+          if (smallest === i) break;
+          const ti = heapIdx[i];
+          const tf = heapF[i];
+          heapIdx[i] = heapIdx[smallest];
+          heapF[i] = heapF[smallest];
+          heapIdx[smallest] = ti;
+          heapF[smallest] = tf;
+          i = smallest;
+        }
+      }
+      return top;
+    };
+
+    stampArr[startIdx] = runId;
+    gArr[startIdx] = 0;
+    parentArr[startIdx] = -1;
+    const startH = octileH(startGx, startGy);
+    heapPush(startIdx, startH);
+
+    let bestNode = startIdx;
+    let bestH = startH;
+    let reachedGoal = false;
+    let expanded = 0;
+    const maxExpanded = 4500;
+
+    const dirs: Array<[number, number, number]> = [
+      [1, 0, 1],
+      [-1, 0, 1],
+      [0, 1, 1],
+      [0, -1, 1],
+      [1, 1, Math.SQRT2],
+      [1, -1, Math.SQRT2],
+      [-1, 1, Math.SQRT2],
+      [-1, -1, Math.SQRT2],
+    ];
+
+    while (heapSize > 0 && expanded < maxExpanded) {
+      const cur = heapPop();
+      if (closedArr[cur] === runId) continue;
+      closedArr[cur] = runId;
+      expanded++;
+
+      if (cur === goalIdx) {
+        reachedGoal = true;
+        bestNode = cur;
+        break;
+      }
+
+      const cx = cur % this.gridX;
+      const cy = Math.floor(cur / this.gridX);
+      const curH = octileH(cx, cy);
+      if (curH < bestH) {
+        bestH = curH;
+        bestNode = cur;
+      }
+
+      const curG = gArr[cur];
+      for (let d = 0; d < dirs.length; d++) {
+        const [ox, oy, stepCost] = dirs[d];
+        const nx = cx + ox;
+        const ny = cy + oy;
+        if (nx < 0 || ny < 0 || nx >= this.gridX || ny >= this.gridY) continue;
+        const nIdx = this.idx(nx, ny);
+        if (closedArr[nIdx] === runId) continue;
+        if (this.isTerrainBlocked(this.baseCells[nIdx], snowDepthCm)) continue;
+
+        if (ox !== 0 && oy !== 0) {
+          if (
+            this.isTerrainBlocked(this.baseCells[this.idx(cx + ox, cy)], snowDepthCm) ||
+            this.isTerrainBlocked(this.baseCells[this.idx(cx, cy + oy)], snowDepthCm)
+          ) {
+            continue;
+          }
+        }
+
+        const candG = curG + stepCost;
+        if (stampArr[nIdx] !== runId || candG < gArr[nIdx]) {
+          stampArr[nIdx] = runId;
+          gArr[nIdx] = candG;
+          parentArr[nIdx] = cur;
+          heapPush(nIdx, candG + octileH(nx, ny));
+        }
+      }
+    }
+
+    if (bestNode === startIdx) {
+      this.routeCache.delete(agentKey);
+      return safeGoal;
+    }
+
+    const rawPts: Vec2[] = [];
+    let trace = bestNode;
+    while (trace !== -1 && trace !== startIdx) {
+      const tx = trace % this.gridX;
+      const ty = Math.floor(trace / this.gridX);
+      rawPts.push(
+        this.clampToWorld(
+          {
+            x: (tx + 0.5) * this.cellSizeM,
+            y: (ty + 0.5) * this.cellSizeM,
+          },
+          margin
+        )
+      );
+      trace = parentArr[trace];
+    }
+    rawPts.reverse();
+    if (reachedGoal && rawPts.length > 0) {
+      rawPts[rawPts.length - 1] = safeGoal;
+    }
+
+    // Yksinkertaista polku näkyvyysketjulla (string pulling), jotta liike on luontevaa
+    const waypoints: Vec2[] = [];
+    let anchor = from;
+    let cursor = 0;
+    while (cursor < rawPts.length) {
+      let furthest = cursor;
+      for (let j = rawPts.length - 1; j > cursor; j--) {
+        if (this.hasClearPath(anchor, rawPts[j], snowDepthCm)) {
+          furthest = j;
+          break;
+        }
+      }
+      waypoints.push(rawPts[furthest]);
+      anchor = rawPts[furthest];
+      cursor = furthest + 1;
+    }
+
+    if (waypoints.length === 0) {
+      return safeGoal;
+    }
+
+    this.routeCache.set(agentKey, {
+      goalGx,
+      goalGy,
+      snowFrozen,
+      waypoints,
+      idx: 0,
+    });
+    return waypoints[0];
   }
 }
 

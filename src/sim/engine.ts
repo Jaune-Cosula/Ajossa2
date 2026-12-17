@@ -126,13 +126,10 @@ export class SimulationEngine {
     this.audioCallbacks = audioCallbacks;
 
     this.map = new WorldMap(seed, mapId);
-    this.scent = new ScentGrid();
+    this.scent = new ScentGrid(this.map.widthM, this.map.heightM);
 
     // Sijoita metsästäjä metsäautotien varteen aamulla
-    const startRoad = this.map.roads[0]?.points[Math.floor(this.map.roads[0].points.length * 0.45)] ?? {
-      x: 1320,
-      y: 1740,
-    };
+    const startRoad = this.pickHunterStartRoadPoint();
     this.hunter = {
       pos: { ...startRoad },
       targetPos: null,
@@ -152,6 +149,41 @@ export class SimulationEngine {
       this.hares = createHares(this.map, this.rng, this.params.hareCount);
       this.runNightPhase();
     }
+  }
+
+  private pickHunterStartRoadPoint(): Vec2 {
+    if (!this.map.isRealMapPack) {
+      return (
+        this.map.roads[0]?.points[Math.floor(this.map.roads[0].points.length * 0.45)] ?? {
+          x: this.map.widthM * 0.44,
+          y: this.map.heightM * 0.58,
+        }
+      );
+    }
+    const cx = this.map.widthM * 0.5;
+    const cy = this.map.heightM * 0.5;
+    const minX = this.map.widthM * 0.2;
+    const maxX = this.map.widthM * 0.8;
+    const minY = this.map.heightM * 0.2;
+    const maxY = this.map.heightM * 0.8;
+    let bestPt: Vec2 | null = null;
+    let bestScore = -Infinity;
+    for (const road of this.map.roads) {
+      if (road.points.length === 0) continue;
+      const pt = road.points[Math.floor(road.points.length * 0.5)];
+      if (pt.x < minX || pt.x > maxX || pt.y < minY || pt.y > maxY) continue;
+      const t = this.map.getTerrainAt(pt.x, pt.y);
+      if (t === 'RAKENNUS' || t === 'VESI' || t === 'RAUTATIE') continue;
+      const kindBonus = road.kind === 'METSATIE' ? 400 : road.kind === 'PELTOTIE' ? 250 : 0;
+      const distCenter = Math.hypot(pt.x - cx, pt.y - cy);
+      const score = kindBonus - distCenter * 0.3;
+      if (score > bestScore) {
+        bestScore = score;
+        bestPt = pt;
+      }
+    }
+    if (bestPt) return { ...bestPt };
+    return this.map.clampToWorld({ x: cx, y: cy }, 200);
   }
 
   /**
@@ -258,6 +290,7 @@ export class SimulationEngine {
     this.seed = seedMap[scenarioId];
     this.rng = new SeededRandom(this.seed);
     this.map = new WorldMap(this.seed, 'salokangas');
+    this.scent = new ScentGrid(this.map.widthM, this.map.heightM);
     if (scenarioId === 'FAILED_LOSS') {
       this.weather = { ...WEATHER_PRESETS[2] }; // Sateinen lokakuu
     }
@@ -614,16 +647,38 @@ export class SimulationEngine {
   }
 
   private stepHunter(dtSec: number): void {
+    const snow = this.weather.snowDepthCm;
+    if (this.map.isPosBlocked(this.hunter.pos, snow)) {
+      this.hunter.pos = this.map.findNearestPassablePoint(this.hunter.pos, snow, 25);
+    }
+
     if (!this.hunter.targetPos) {
       this.hunter.speedMs = 0;
       return;
     }
-    const dx = this.hunter.targetPos.x - this.hunter.pos.x;
-    const dy = this.hunter.targetPos.y - this.hunter.pos.y;
-    const dist = Math.hypot(dx, dy);
-    if (dist < 4) {
-      this.hunter.pos = { ...this.hunter.targetPos };
+
+    if (this.map.isPosBlocked(this.hunter.targetPos, snow)) {
+      this.hunter.targetPos = this.map.findNearestPassablePoint(this.hunter.targetPos, snow, 25, this.hunter.pos);
+    }
+
+    const totalDist = Math.hypot(this.hunter.targetPos.x - this.hunter.pos.x, this.hunter.targetPos.y - this.hunter.pos.y);
+    if (totalDist < 4) {
+      if (!this.map.isPosBlocked(this.hunter.targetPos, snow)) {
+        this.hunter.pos = { ...this.hunter.targetPos };
+      }
       this.hunter.targetPos = null;
+      this.hunter.speedMs = 0;
+      return;
+    }
+
+    const steerTarget = this.map.getSteeredWaypoint('hunter', this.hunter.pos, this.hunter.targetPos, snow, 25);
+    const dx = steerTarget.x - this.hunter.pos.x;
+    const dy = steerTarget.y - this.hunter.pos.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 0.5) {
+      if (!this.map.isPosBlocked(steerTarget, snow)) {
+        this.hunter.pos = { ...steerTarget };
+      }
       this.hunter.speedMs = 0;
       return;
     }
@@ -631,28 +686,56 @@ export class SimulationEngine {
     const props = this.map.getPropertiesAt(this.hunter.pos.x, this.hunter.pos.y);
     const speed = 1.45 * props.hunterSpeedMult; // normaali kävelyvauhti ~5.2 km/h tiellä, ~2.8 km/h taimikossa
     const step = Math.min(dist, speed * dtSec);
+    const ux = dx / dist;
+    const uy = dy / dist;
     this.hunter.heading = Math.atan2(dy, dx);
-    const rawNext = this.map.clampToWorld({
-      x: this.hunter.pos.x + (dx / dist) * step,
-      y: this.hunter.pos.y + (dy / dist) * step,
-    });
-    if (this.weather.snowDepthCm < 5 && this.map.getTerrainAt(rawNext.x, rawNext.y) === 'VESI') {
-      const slideX = this.map.clampToWorld({ x: rawNext.x, y: this.hunter.pos.y });
-      const slideY = this.map.clampToWorld({ x: this.hunter.pos.x, y: rawNext.y });
-      if (this.map.getTerrainAt(slideX.x, slideX.y) !== 'VESI') {
-        this.hunter.pos = slideX;
-      } else if (this.map.getTerrainAt(slideY.x, slideY.y) !== 'VESI') {
-        this.hunter.pos = slideY;
-      } else {
-        this.hunter.targetPos = null;
-        this.hunter.speedMs = 0;
-        return;
-      }
+    const rawNext = this.map.clampToWorld(
+      {
+        x: this.hunter.pos.x + ux * step,
+        y: this.hunter.pos.y + uy * step,
+      },
+      25
+    );
+
+    let chosenNext: Vec2 | null = null;
+    if (!this.map.isPosBlocked(rawNext, snow)) {
+      chosenNext = rawNext;
     } else {
-      this.hunter.pos = rawNext;
+      const slideX = this.map.clampToWorld({ x: rawNext.x, y: this.hunter.pos.y }, 25);
+      const slideY = this.map.clampToWorld({ x: this.hunter.pos.x, y: rawNext.y }, 25);
+      if (Math.abs(ux) >= 0.3 && !this.map.isPosBlocked(slideX, snow)) {
+        chosenNext = slideX;
+      } else if (Math.abs(uy) >= 0.3 && !this.map.isPosBlocked(slideY, snow)) {
+        chosenNext = slideY;
+      } else {
+        for (const ang of [Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2, (3 * Math.PI) / 4, -(3 * Math.PI) / 4]) {
+          const ca = Math.cos(ang);
+          const sa = Math.sin(ang);
+          const cand = this.map.clampToWorld(
+            {
+              x: this.hunter.pos.x + (ux * ca - uy * sa) * step * 0.85,
+              y: this.hunter.pos.y + (ux * sa + uy * ca) * step * 0.85,
+            },
+            25
+          );
+          if (!this.map.isPosBlocked(cand, snow)) {
+            chosenNext = cand;
+            break;
+          }
+        }
+      }
     }
+
+    if (!chosenNext) {
+      this.hunter.targetPos = null;
+      this.hunter.speedMs = 0;
+      return;
+    }
+
+    const moved = Math.hypot(chosenNext.x - this.hunter.pos.x, chosenNext.y - this.hunter.pos.y);
+    this.hunter.pos = chosenNext;
     this.hunter.speedMs = speed;
-    this.hunter.totalDistanceM += step;
+    this.hunter.totalDistanceM += moved;
 
     const lastP = this.hunter.path[this.hunter.path.length - 1];
     if (!lastP || Math.hypot(this.hunter.pos.x - lastP.x, this.hunter.pos.y - lastP.y) >= 8) {
@@ -1224,7 +1307,13 @@ export class SimulationEngine {
   // --- Pelaajan komennot ---
 
   moveHunterTo(pos: Vec2): void {
-    this.hunter.targetPos = this.map.clampToWorld(pos, 25);
+    const clamped = this.map.clampToWorld(pos, 25);
+    this.hunter.targetPos = this.map.findNearestPassablePoint(
+      clamped,
+      this.weather.snowDepthCm,
+      25,
+      this.hunter.pos
+    );
     this.hunter.isWaiting = false;
     this.hunter.activePassId = null;
   }
@@ -1329,7 +1418,12 @@ export class SimulationEngine {
   selectAndMoveToPass(passId: string): void {
     const spot = this.passSpots.find((p) => p.id === passId);
     if (!spot) return;
-    this.hunter.targetPos = { ...spot.pos };
+    this.hunter.targetPos = this.map.findNearestPassablePoint(
+      spot.pos,
+      this.weather.snowDepthCm,
+      25,
+      this.hunter.pos
+    );
     this.hunter.activePassId = spot.id;
     this.hunter.isWaiting = false;
   }
@@ -1397,7 +1491,9 @@ export class SimulationEngine {
 
     for (const road of this.map.roads) {
       for (const pt of road.points) {
-        if (pt.x < 160 || pt.x > 2840 || pt.y < 160 || pt.y > 2840) continue;
+        if (pt.x < 160 || pt.x > this.map.widthM - 160 || pt.y < 160 || pt.y > this.map.heightM - 160) continue;
+        const terr = this.map.getTerrainAt(pt.x, pt.y);
+        if (terr === 'RAKENNUS' || terr === 'VESI' || terr === 'RAUTATIE') continue;
         const distFromHeat1 = Math.hypot(pt.x - refPos.x, pt.y - refPos.y);
         if (distFromHeat1 < 700) continue;
         let nearestOther = 9999;
@@ -1416,7 +1512,7 @@ export class SimulationEngine {
     }
 
     if (!bestPt) {
-      const angle = Math.atan2(1500 - refPos.y, 1500 - refPos.x);
+      const angle = Math.atan2(this.map.heightM * 0.5 - refPos.y, this.map.widthM * 0.5 - refPos.x);
       bestPt = this.map.clampToWorld(
         {
           x: refPos.x + Math.cos(angle) * 900,
@@ -1621,6 +1717,39 @@ export class SimulationEngine {
       ...snapshot.stats,
       barkingDriveTimeSec: snapshot.stats.barkingDriveTimeSec ?? 0,
     };
+
+    const snow = engine.weather.snowDepthCm;
+    if (engine.map.isPosBlocked(engine.hunter.pos, snow)) {
+      engine.hunter.pos = engine.map.findNearestPassablePoint(engine.hunter.pos, snow, 25);
+    }
+    if (engine.hunter.targetPos && engine.map.isPosBlocked(engine.hunter.targetPos, snow)) {
+      engine.hunter.targetPos = engine.map.findNearestPassablePoint(
+        engine.hunter.targetPos,
+        snow,
+        25,
+        engine.hunter.pos
+      );
+    }
+    if (engine.map.isPosBlocked(engine.dog.pos, snow)) {
+      engine.dog.pos = engine.map.findNearestPassablePoint(engine.dog.pos, snow, 12);
+    }
+    if (engine.dog.currentTarget && engine.map.isPosBlocked(engine.dog.currentTarget, snow)) {
+      engine.dog.currentTarget = engine.map.findNearestPassablePoint(
+        engine.dog.currentTarget,
+        snow,
+        12,
+        engine.dog.pos
+      );
+    }
+    for (const h of engine.hares) {
+      if (engine.map.isPosBlocked(h.pos, snow)) {
+        h.pos = engine.map.findNearestPassablePoint(h.pos, snow, 45);
+      }
+      if (engine.map.isPosBlocked(h.targetPos, snow)) {
+        h.targetPos = engine.map.findNearestPassablePoint(h.targetPos, snow, 45, h.pos);
+      }
+    }
+
     return engine;
   }
 }

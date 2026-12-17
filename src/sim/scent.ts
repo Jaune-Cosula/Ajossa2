@@ -24,12 +24,16 @@ export interface EvaluatedScentNode {
  * - Tuuli aiheuttaa kevyen hajupilven ajautumisen tuulen suuntaan (max ~14 m vanhemmilla jäljillä).
  */
 export class ScentGrid {
+  readonly gridX: number;
+  readonly gridY: number;
   private buckets: ScentNode[][];
   private nextNodeId = 1;
   private allNodes: ScentNode[] = [];
 
-  constructor() {
-    this.buckets = Array.from({ length: SCENT_GRID_DIM * SCENT_GRID_DIM }, () => []);
+  constructor(worldWidthM = WORLD_SIZE_M, worldHeightM = WORLD_SIZE_M) {
+    this.gridX = Math.max(1, Math.ceil(worldWidthM / SCENT_BUCKET_SIZE_M));
+    this.gridY = Math.max(1, Math.ceil(worldHeightM / SCENT_BUCKET_SIZE_M));
+    this.buckets = Array.from({ length: this.gridX * this.gridY }, () => []);
   }
 
   clear(): void {
@@ -41,9 +45,9 @@ export class ScentGrid {
   }
 
   private bucketIndex(x: number, y: number): number {
-    const bx = Math.max(0, Math.min(SCENT_GRID_DIM - 1, Math.floor(x / SCENT_BUCKET_SIZE_M)));
-    const by = Math.max(0, Math.min(SCENT_GRID_DIM - 1, Math.floor(y / SCENT_BUCKET_SIZE_M)));
-    return by * SCENT_GRID_DIM + bx;
+    const bx = Math.max(0, Math.min(this.gridX - 1, Math.floor(x / SCENT_BUCKET_SIZE_M)));
+    const by = Math.max(0, Math.min(this.gridY - 1, Math.floor(y / SCENT_BUCKET_SIZE_M)));
+    return by * this.gridX + bx;
   }
 
   addNode(
@@ -126,16 +130,16 @@ export class ScentGrid {
     minStrength = 0.03
   ): EvaluatedScentNode[] {
     const minBx = Math.max(0, Math.floor((x - radiusM - 15) / SCENT_BUCKET_SIZE_M));
-    const maxBx = Math.min(SCENT_GRID_DIM - 1, Math.floor((x + radiusM + 15) / SCENT_BUCKET_SIZE_M));
+    const maxBx = Math.min(this.gridX - 1, Math.floor((x + radiusM + 15) / SCENT_BUCKET_SIZE_M));
     const minBy = Math.max(0, Math.floor((y - radiusM - 15) / SCENT_BUCKET_SIZE_M));
-    const maxBy = Math.min(SCENT_GRID_DIM - 1, Math.floor((y + radiusM + 15) / SCENT_BUCKET_SIZE_M));
+    const maxBy = Math.min(this.gridY - 1, Math.floor((y + radiusM + 15) / SCENT_BUCKET_SIZE_M));
 
     const results: EvaluatedScentNode[] = [];
     const r2 = radiusM * radiusM;
 
     for (let by = minBy; by <= maxBy; by++) {
       for (let bx = minBx; bx <= maxBx; bx++) {
-        const bucket = this.buckets[by * SCENT_GRID_DIM + bx];
+        const bucket = this.buckets[by * this.gridX + bx];
         for (let i = 0; i < bucket.length; i++) {
           const node = bucket[i];
           const evalRes = this.evaluateNode(node, currentTimeSec, weather, paramDecayMult);
@@ -176,7 +180,8 @@ export class ScentGrid {
         kept.push(node);
       }
     }
-    const maxNodes = 14000;
+    const areaScale = Math.max(1, (this.gridX * this.gridY) / (120 * 120));
+    const maxNodes = Math.min(34000, Math.round(14000 * areaScale));
     let finalNodes = kept;
     if (kept.length > maxNodes) {
       // Säilytä jokaiselta eläimeltä tuorein osa yö- ja pakojäljistä ennen globaalia karsintaa
@@ -275,13 +280,13 @@ export class ScentGrid {
   ): void {
     const pad = 20;
     const minBx = Math.max(0, Math.floor((minX - pad) / SCENT_BUCKET_SIZE_M));
-    const maxBx = Math.min(SCENT_GRID_DIM - 1, Math.floor((maxX + pad) / SCENT_BUCKET_SIZE_M));
+    const maxBx = Math.min(this.gridX - 1, Math.floor((maxX + pad) / SCENT_BUCKET_SIZE_M));
     const minBy = Math.max(0, Math.floor((minY - pad) / SCENT_BUCKET_SIZE_M));
-    const maxBy = Math.min(SCENT_GRID_DIM - 1, Math.floor((maxY + pad) / SCENT_BUCKET_SIZE_M));
+    const maxBy = Math.min(this.gridY - 1, Math.floor((maxY + pad) / SCENT_BUCKET_SIZE_M));
 
     for (let by = minBy; by <= maxBy; by++) {
       for (let bx = minBx; bx <= maxBx; bx++) {
-        const bucket = this.buckets[by * SCENT_GRID_DIM + bx];
+        const bucket = this.buckets[by * this.gridX + bx];
         for (let i = 0; i < bucket.length; i++) {
           visitor(bucket[i]);
         }
@@ -301,9 +306,9 @@ export class ScentGrid {
     paramDecayMult: number
   ): TrackInspectionResult {
     const minBx = Math.max(0, Math.floor((pos.x - radiusM) / SCENT_BUCKET_SIZE_M));
-    const maxBx = Math.min(SCENT_GRID_DIM - 1, Math.floor((pos.x + radiusM) / SCENT_BUCKET_SIZE_M));
+    const maxBx = Math.min(this.gridX - 1, Math.floor((pos.x + radiusM) / SCENT_BUCKET_SIZE_M));
     const minBy = Math.max(0, Math.floor((pos.y - radiusM) / SCENT_BUCKET_SIZE_M));
-    const maxBy = Math.min(SCENT_GRID_DIM - 1, Math.floor((pos.y + radiusM) / SCENT_BUCKET_SIZE_M));
+    const maxBy = Math.min(this.gridY - 1, Math.floor((pos.y + radiusM) / SCENT_BUCKET_SIZE_M));
 
     let freshestNode: ScentNode | null = null;
     let freshestAge = Infinity;
@@ -311,7 +316,7 @@ export class ScentGrid {
 
     for (let by = minBy; by <= maxBy; by++) {
       for (let bx = minBx; bx <= maxBx; bx++) {
-        const bucket = this.buckets[by * SCENT_GRID_DIM + bx];
+        const bucket = this.buckets[by * this.gridX + bx];
         for (const n of bucket) {
           const d = Math.hypot(n.x - pos.x, n.y - pos.y);
           if (d > radiusM) continue;

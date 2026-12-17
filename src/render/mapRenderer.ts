@@ -6,7 +6,7 @@ import {
 } from '../i18n/simTranslator';
 import { SimulationEngine } from '../sim/engine';
 import { SeededRandom, ValueNoise2D } from '../sim/prng';
-import { CELL_SIZE_M, GRID_DIM, WORLD_SIZE_M } from '../sim/terrain';
+import { PolygonFeature, PolylineFeature } from '../sim/terrain';
 import { MapPresetId, TerrainType, Vec2 } from '../sim/types';
 
 export interface CameraState {
@@ -26,7 +26,17 @@ export interface RenderOptions {
 }
 
 type Rgb = readonly [number, number, number];
-type NaturalTerrain = 'KUUSIKKO' | 'MANNIKKO' | 'SEKAMETSA' | 'TAIMIKKO' | 'HAKKUU' | 'PELTO' | 'SUO' | 'VESI';
+type NaturalTerrain =
+  | 'KUUSIKKO'
+  | 'MANNIKKO'
+  | 'SEKAMETSA'
+  | 'TAIMIKKO'
+  | 'HAKKUU'
+  | 'PELTO'
+  | 'SUO'
+  | 'SOISTUMA'
+  | 'KALLIO'
+  | 'VESI';
 
 const NATURAL_TYPES: readonly NaturalTerrain[] = [
   'MANNIKKO',
@@ -36,6 +46,8 @@ const NATURAL_TYPES: readonly NaturalTerrain[] = [
   'HAKKUU',
   'PELTO',
   'SUO',
+  'SOISTUMA',
+  'KALLIO',
   'VESI',
 ];
 
@@ -50,6 +62,8 @@ const MML_RGB: Record<NaturalTerrain, Rgb> = {
   HAKKUU: [250, 241, 200],    // MML-aukko / niitty / hakkuu
   PELTO: [242, 207, 102],     // MML-keltainen viljelyspelto
   SUO: [233, 243, 246],       // MML-suopohja sinisellä vaakaviivoituksella
+  SOISTUMA: [240, 246, 241],  // Soistunut metsämaa (vaalea metsä + harvempi suoviivoitus)
+  KALLIO: [220, 222, 217],    // MML-kallioalue / avokallio
   VESI: [134, 222, 255],      // MML-vesistönsininen
 };
 
@@ -64,12 +78,10 @@ const MML_SNOW_RGB: Record<NaturalTerrain, Rgb> = {
   HAKKUU: [250, 247, 232],
   PELTO: [245, 233, 186],
   SUO: [230, 241, 245],
+  SOISTUMA: [239, 246, 244],
+  KALLIO: [231, 233, 232],
   VESI: [176, 224, 246],
 };
-
-const BASE_CANVAS_PX = 2400; // 0.8 px/m – terävä myös lähelle zoomatessa
-const TEX_DIM = 900;         // 3.33 m/px orgaanisen maastopohjan rasterointi
-const ELEV_UP_DIM = 400;     // 7.5 m väli tasaisille marching squares -korkeuskäyrille
 
 interface ContourLabel {
   wx: number;
@@ -80,8 +92,8 @@ interface ContourLabel {
 
 /**
  * Suomalaisen MML Maastokartan ja koiratutkan Canvas-piirtäjä.
- * Esirenderöi 3 × 3 km maastopohjan (korkeuskäyrät, rinnevarjostus, suo-viivoitus,
- * peltojen reunaviivat, tiet ja nimistöt) välimuistiin nopeaa zoomausta ja panorointia varten.
+ * Esirenderöi dynaamisenkokoisen (esim. 3 × 3 km tai 5 × 5 km) maastopohjan välimuistiin
+ * nopeaa zoomausta ja panorointia varten.
  */
 export class MapRenderer {
   private baseCanvas: HTMLCanvasElement;
@@ -89,159 +101,219 @@ export class MapRenderer {
   private cachedSeed: number | null = null;
   private cachedMapId: MapPresetId | null = null;
   private cachedSnow: boolean | null = null;
+  private cachedWidthM: number | null = null;
+  private cachedHeightM: number | null = null;
+  private cachedIsRealPack: boolean | null = null;
 
   constructor() {
     this.baseCanvas = document.createElement('canvas');
-    this.baseCanvas.width = BASE_CANVAS_PX;
-    this.baseCanvas.height = BASE_CANVAS_PX;
+    this.baseCanvas.width = 2400;
+    this.baseCanvas.height = 2400;
 
     this.texCanvas = document.createElement('canvas');
-    this.texCanvas.width = TEX_DIM;
-    this.texCanvas.height = TEX_DIM;
+    this.texCanvas.width = 900;
+    this.texCanvas.height = 900;
   }
 
   private ensureBaseMap(engine: SimulationEngine): void {
+    const map = engine.map;
     const isSnow = engine.weather.snowDepthCm >= 2;
     if (
-      this.cachedSeed === engine.map.seed &&
-      this.cachedMapId === engine.map.presetId &&
-      this.cachedSnow === isSnow
+      this.cachedSeed === map.seed &&
+      this.cachedMapId === map.presetId &&
+      this.cachedSnow === isSnow &&
+      this.cachedWidthM === map.widthM &&
+      this.cachedHeightM === map.heightM &&
+      this.cachedIsRealPack === map.isRealMapPack
     ) {
       return;
     }
 
-    this.cachedSeed = engine.map.seed;
-    this.cachedMapId = engine.map.presetId;
+    this.cachedSeed = map.seed;
+    this.cachedMapId = map.presetId;
     this.cachedSnow = isSnow;
+    this.cachedWidthM = map.widthM;
+    this.cachedHeightM = map.heightM;
+    this.cachedIsRealPack = map.isRealMapPack;
+
+    const maxSideM = Math.max(map.widthM, map.heightM);
+    const baseScale = Math.min(0.8, 3600 / maxSideM);
+    const baseW = Math.max(1200, Math.round(map.widthM * baseScale));
+    const baseH = Math.max(1200, Math.round(map.heightM * baseScale));
+    if (this.baseCanvas.width !== baseW || this.baseCanvas.height !== baseH) {
+      this.baseCanvas.width = baseW;
+      this.baseCanvas.height = baseH;
+    }
+
+    const texScale = Math.min(0.3, 1350 / maxSideM);
+    const texW = Math.max(450, Math.round(map.widthM * texScale));
+    const texH = Math.max(450, Math.round(map.heightM * texScale));
+    if (this.texCanvas.width !== texW || this.texCanvas.height !== texH) {
+      this.texCanvas.width = texW;
+      this.texCanvas.height = texH;
+    }
+
+    const elevScale = Math.min(400 / 3000, 620 / maxSideM);
+    const elevUpX = Math.max(240, Math.round(map.widthM * elevScale));
+    const elevUpY = Math.max(240, Math.round(map.heightM * elevScale));
 
     const ctx = this.baseCanvas.getContext('2d');
     if (!ctx) return;
+    ctx.clearRect(0, 0, baseW, baseH);
 
-    const scale = BASE_CANVAS_PX / WORLD_SIZE_M;
+    const scaleX = baseW / map.widthM;
+    const scaleY = baseH / map.heightM;
+    const scale = (scaleX + scaleY) * 0.5;
     const palette = isSnow ? MML_SNOW_RGB : MML_RGB;
 
-    // 1. Puhdista teiden/ojien alle jääneet solut lähimpään luonnolliseen biotooppiin,
-    // jotta teiden alle ei jää kulmikkaita 15 m pikselireunuksia.
-    const naturalCells = this.buildNaturalTerrainGrid(engine.map.baseCells);
+    // 1. Puhdista teiden/ojien/rakennusten alle jääneet solut lähimpään luonnolliseen biotooppiin
+    const naturalCells = this.buildNaturalTerrainGrid(map.baseCells, map.gridX, map.gridY);
 
-    // 2. Tasainen bilineaarinen korkeusmalli (400 × 400) käyriä ja rinnevarjostusta varten
-    const elevUp = this.buildUpsampledElevation(engine.map.elevation);
+    // 2. Tasainen bilineaarinen korkeusmalli käyriä ja rinnevarjostusta varten
+    const elevUp = this.buildUpsampledElevation(map.elevation, map.gridX, map.gridY, elevUpX, elevUpY);
 
-    // 3. Orgaaninen MML-maastopohja + kevyt luode-rinnevarjostus (900 × 900 -> 2400 × 2400)
-    this.renderTerrainTexture(engine.map.seed, naturalCells, engine.map.elevation, palette);
+    // 3. Orgaaninen MML-maastopohja + kevyt luode-rinnevarjostus
+    this.renderTerrainTexture(
+      map.seed,
+      naturalCells,
+      map.elevation,
+      map.gridX,
+      map.gridY,
+      map.cellSizeM,
+      map.widthM,
+      map.heightM,
+      texW,
+      texH,
+      palette
+    );
     ctx.save();
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(this.texCanvas, 0, 0, BASE_CANVAS_PX, BASE_CANVAS_PX);
+    ctx.drawImage(this.texCanvas, 0, 0, baseW, baseH);
     ctx.restore();
 
-    // 4. Peltojen, hakkuiden ja soiden siistit MML-kuviorajaukset (Marching Squares)
-    this.renderBiomeBoundaries(ctx, naturalCells, scale, isSnow);
+    // 4. Peltojen, hakkuiden, soiden ja vesistöjen siistit MML-kuviorajaukset
+    this.renderBiomeBoundaries(
+      ctx,
+      naturalCells,
+      map.gridX,
+      map.gridY,
+      map.cellSizeM,
+      scale,
+      isSnow,
+      map.waterPolygons,
+      map.rockPolygons,
+      palette
+    );
 
-    // 5. MML-suoviivoitus (siniset vaakakatkoviivat suoalueilla)
-    this.renderSwampHatching(ctx, naturalCells, scale, isSnow);
+    // 5. MML-suoviivoitus (siniset vaakakatkoviivat suo- ja soistuma-alueilla)
+    this.renderSwampHatching(
+      ctx,
+      naturalCells,
+      map.gridX,
+      map.gridY,
+      map.cellSizeM,
+      baseW,
+      baseH,
+      scaleX,
+      scaleY,
+      isSnow
+    );
 
     // 6. Taimikko-, kuusikko-, hakkuu- ja kalliorinne-mikrosymbolit
-    this.renderMicroSymbols(ctx, engine.map.seed, naturalCells, engine.map.elevation, scale, isSnow);
+    this.renderMicroSymbols(
+      ctx,
+      map.seed,
+      naturalCells,
+      map.elevation,
+      map.gridX,
+      map.gridY,
+      map.cellSizeM,
+      map.widthM,
+      map.heightM,
+      scaleX,
+      scaleY,
+      isSnow
+    );
 
     // 7. Jatkuvat MML-korkeuskäyrät (5 m peruskäyrät + 20 m pääkäyrät + korkeusluvut)
-    this.renderMmlContours(ctx, elevUp, naturalCells, scale, isSnow, palette);
+    this.renderMmlContours(
+      ctx,
+      elevUp,
+      elevUpX,
+      elevUpY,
+      naturalCells,
+      map.gridX,
+      map.gridY,
+      map.cellSizeM,
+      map.widthM,
+      map.heightM,
+      scale,
+      isSnow,
+      palette
+    );
 
-    // 8. Ojat ja valtaojat (MML-vesistösininen, pehmeät mutkat)
-    for (const d of engine.map.ditches) {
-      const isMainDitch = d.widthM >= 5.3;
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.strokeStyle = isSnow ? '#3A89C4' : '#1872B8';
-      ctx.lineWidth = isMainDitch ? 2.7 : 1.9;
-      this.traceSmoothPolyline(ctx, d.points, scale);
-      ctx.stroke();
-      ctx.restore();
-    }
+    // 8. Ojat, purot ja valtaojat (MML-vesistösininen, erätelty leveysluokittain)
+    this.renderDitches(ctx, map.ditches, scale, isSnow);
 
     // 9. Polut (tummanruskea katkoviiva)
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = '#3B2D22';
-    ctx.lineWidth = 1.75;
-    ctx.setLineDash([8, 6]);
-    for (const path of engine.map.paths) {
-      this.traceSmoothPolyline(ctx, path.points, scale);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // 10. MML-tieluokat: peltotiet (ajotie) ja metsätiet / kylätiet (reunaviiva + oranssi/punainen/okra ydin)
-    for (const road of engine.map.roads) {
-      const isFarmRoad = road.kind === 'PELTOTIE';
-      const isRedHighway =
-        !isFarmRoad &&
-        (engine.map.presetId === 'poyrysjarvi' ||
-          engine.map.presetId === 'riihioja' ||
-          engine.map.presetId === 'kangasmaki');
-      const isVillageRoad = !isFarmRoad && engine.map.presetId === 'peltokyla';
+    if (map.paths.length > 0) {
+      const path2D = new Path2D();
+      for (const path of map.paths) {
+        this.appendSmoothPolyline(path2D, path.points, scale);
+      }
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      this.traceSmoothPolyline(ctx, road.points, scale);
-
-      if (isFarmRoad) {
-        ctx.strokeStyle = '#3A2D21';
-        ctx.lineWidth = 4.6;
-        ctx.stroke();
-        ctx.strokeStyle = isSnow ? '#F3EAD4' : '#F2E3BE';
-        ctx.lineWidth = 2.4;
-        ctx.stroke();
-      } else if (isRedHighway) {
-        ctx.strokeStyle = '#1D1614';
-        ctx.lineWidth = 7.6;
-        ctx.stroke();
-        ctx.strokeStyle = isSnow ? '#E36B58' : '#D63826';
-        ctx.lineWidth = 4.8;
-        ctx.stroke();
-      } else if (isVillageRoad) {
-        ctx.strokeStyle = '#1D1814';
-        ctx.lineWidth = 7.6;
-        ctx.stroke();
-        ctx.strokeStyle = isSnow ? '#F09751' : '#ED7D2B';
-        ctx.lineWidth = 4.8;
-        ctx.stroke();
-      } else {
-        ctx.strokeStyle = '#241D17';
-        ctx.lineWidth = 6.2;
-        ctx.stroke();
-        ctx.strokeStyle = isSnow ? '#E6B770' : '#E5A346';
-        ctx.lineWidth = 3.8;
-        ctx.stroke();
-      }
+      ctx.strokeStyle = '#3B2D22';
+      ctx.lineWidth = 1.7;
+      ctx.setLineDash([7, 5]);
+      ctx.stroke(path2D);
       ctx.restore();
     }
 
-    // 11. MML-koordinaattiruudukko (500 m ohut + 1000 m selkeä siniharmaa)
+    // 10. MML-tieluokat kerroksittain (peltotiet -> metsätiet -> maantiet)
+    this.renderRoads(ctx, map.roads, map.presetId, map.isRealMapPack, scale, isSnow);
+
+    // 11. Rautatiet (MML-ratapölkkykuvio)
+    if (map.railways.length > 0) {
+      this.renderRailways(ctx, map.railways, scale);
+    }
+
+    // 12. Rakennukset (MML tummanruskea/musta pohja)
+    if (map.buildings.length > 0) {
+      this.renderBuildings(ctx, map.buildings, scale, isSnow);
+    }
+
+    // 13. MML-koordinaattiruudukko (500 m ohut + 1000 m selkeä siniharmaa)
     ctx.save();
-    for (let m = 500; m < WORLD_SIZE_M; m += 500) {
-      const px = m * scale;
+    ctx.font = '600 13px "IBM Plex Mono", monospace';
+    ctx.fillStyle = 'rgba(22, 82, 124, 0.62)';
+    ctx.textAlign = 'left';
+    for (let m = 500; m < map.widthM; m += 500) {
+      const px = m * scaleX;
       const isKm = m % 1000 === 0;
       ctx.strokeStyle = isKm ? 'rgba(22, 82, 124, 0.28)' : 'rgba(28, 88, 130, 0.12)';
       ctx.lineWidth = isKm ? 1.4 : 0.9;
       ctx.beginPath();
       ctx.moveTo(px, 0);
-      ctx.lineTo(px, BASE_CANVAS_PX);
+      ctx.lineTo(px, baseH);
       ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(0, px);
-      ctx.lineTo(BASE_CANVAS_PX, px);
-      ctx.stroke();
-
       if (isKm) {
-        const kmLabel = `${m / 1000} km`;
-        ctx.font = '600 13px "IBM Plex Mono", monospace';
-        ctx.fillStyle = 'rgba(22, 82, 124, 0.62)';
-        ctx.textAlign = 'left';
-        ctx.fillText(kmLabel, px + 6, 18);
-        ctx.fillText(kmLabel, 6, px - 6);
+        ctx.fillText(`${m / 1000} km`, px + 6, 18);
+      }
+    }
+    for (let m = 500; m < map.heightM; m += 500) {
+      const py = m * scaleY;
+      const isKm = m % 1000 === 0;
+      ctx.strokeStyle = isKm ? 'rgba(22, 82, 124, 0.28)' : 'rgba(28, 88, 130, 0.12)';
+      ctx.lineWidth = isKm ? 1.4 : 0.9;
+      ctx.beginPath();
+      ctx.moveTo(0, py);
+      ctx.lineTo(baseW, py);
+      ctx.stroke();
+      if (isKm) {
+        ctx.fillText(`${m / 1000} km`, 6, py - 6);
       }
     }
     ctx.restore();
@@ -249,7 +321,7 @@ export class MapRenderer {
     // Karttalehden ohut tumma reunaviiva
     ctx.strokeStyle = 'rgba(38, 52, 44, 0.45)';
     ctx.lineWidth = 2;
-    ctx.strokeRect(1, 1, BASE_CANVAS_PX - 2, BASE_CANVAS_PX - 2);
+    ctx.strokeRect(1, 1, baseW - 2, baseH - 2);
   }
 
   private isNaturalTerrain(t: TerrainType): t is NaturalTerrain {
@@ -261,30 +333,36 @@ export class MapRenderer {
       t === 'HAKKUU' ||
       t === 'PELTO' ||
       t === 'SUO' ||
+      t === 'SOISTUMA' ||
+      t === 'KALLIO' ||
       t === 'VESI'
     );
   }
 
-  private buildNaturalTerrainGrid(baseCells: TerrainType[]): NaturalTerrain[] {
-    const out = new Array<NaturalTerrain>(GRID_DIM * GRID_DIM);
-    for (let gy = 0; gy < GRID_DIM; gy++) {
-      for (let gx = 0; gx < GRID_DIM; gx++) {
-        const t = baseCells[gy * GRID_DIM + gx];
+  private buildNaturalTerrainGrid(
+    baseCells: TerrainType[],
+    gridX: number,
+    gridY: number
+  ): NaturalTerrain[] {
+    const out = new Array<NaturalTerrain>(gridX * gridY);
+    for (let gy = 0; gy < gridY; gy++) {
+      for (let gx = 0; gx < gridX; gx++) {
+        const t = baseCells[gy * gridX + gx];
         if (this.isNaturalTerrain(t)) {
-          out[gy * GRID_DIM + gx] = t;
+          out[gy * gridX + gx] = t;
           continue;
         }
-        // Etsi yleisin ympäröivä luonnollinen maasto 1..3 solun säteeltä
+        // Etsi yleisin ympäröivä luonnollinen maasto 1..4 solun säteeltä
         const counts = new Int32Array(NATURAL_TYPES.length);
         let found = false;
-        for (let r = 1; r <= 3 && !found; r++) {
+        for (let r = 1; r <= 4 && !found; r++) {
           for (let dy = -r; dy <= r; dy++) {
             const ny = gy + dy;
-            if (ny < 0 || ny >= GRID_DIM) continue;
+            if (ny < 0 || ny >= gridY) continue;
             for (let dx = -r; dx <= r; dx++) {
               const nx = gx + dx;
-              if (nx < 0 || nx >= GRID_DIM) continue;
-              const nt = baseCells[ny * GRID_DIM + nx];
+              if (nx < 0 || nx >= gridX) continue;
+              const nt = baseCells[ny * gridX + nx];
               if (this.isNaturalTerrain(nt)) {
                 const idx = NATURAL_TYPES.indexOf(nt);
                 counts[idx]++;
@@ -301,39 +379,51 @@ export class MapRenderer {
             bestIdx = i;
           }
         }
-        out[gy * GRID_DIM + gx] = bestCount > 0 ? NATURAL_TYPES[bestIdx] : 'SEKAMETSA';
+        out[gy * gridX + gx] = bestCount > 0 ? NATURAL_TYPES[bestIdx] : 'SEKAMETSA';
       }
     }
     return out;
   }
 
-  private sampleElevationGrid(elevation: Float32Array, gxF: number, gyF: number): number {
-    const cx = Math.max(0, Math.min(GRID_DIM - 1.0001, gxF));
-    const cy = Math.max(0, Math.min(GRID_DIM - 1.0001, gyF));
+  private sampleElevationGrid(
+    elevation: Float32Array,
+    gridX: number,
+    gridY: number,
+    gxF: number,
+    gyF: number
+  ): number {
+    const cx = Math.max(0, Math.min(gridX - 1.0001, gxF));
+    const cy = Math.max(0, Math.min(gridY - 1.0001, gyF));
     const x0 = Math.floor(cx);
     const y0 = Math.floor(cy);
-    const x1 = Math.min(GRID_DIM - 1, x0 + 1);
-    const y1 = Math.min(GRID_DIM - 1, y0 + 1);
+    const x1 = Math.min(gridX - 1, x0 + 1);
+    const y1 = Math.min(gridY - 1, y0 + 1);
     const tx = cx - x0;
     const ty = cy - y0;
 
-    const e00 = elevation[y0 * GRID_DIM + x0];
-    const e10 = elevation[y0 * GRID_DIM + x1];
-    const e01 = elevation[y1 * GRID_DIM + x0];
-    const e11 = elevation[y1 * GRID_DIM + x1];
+    const e00 = elevation[y0 * gridX + x0];
+    const e10 = elevation[y0 * gridX + x1];
+    const e01 = elevation[y1 * gridX + x0];
+    const e11 = elevation[y1 * gridX + x1];
 
     const top = e00 + (e10 - e00) * tx;
     const bot = e01 + (e11 - e01) * tx;
     return top + (bot - top) * ty;
   }
 
-  private buildUpsampledElevation(elevation: Float32Array): Float32Array {
-    const out = new Float32Array(ELEV_UP_DIM * ELEV_UP_DIM);
-    for (let uy = 0; uy < ELEV_UP_DIM; uy++) {
-      const gyF = ((uy + 0.5) / ELEV_UP_DIM) * GRID_DIM - 0.5;
-      for (let ux = 0; ux < ELEV_UP_DIM; ux++) {
-        const gxF = ((ux + 0.5) / ELEV_UP_DIM) * GRID_DIM - 0.5;
-        out[uy * ELEV_UP_DIM + ux] = this.sampleElevationGrid(elevation, gxF, gyF);
+  private buildUpsampledElevation(
+    elevation: Float32Array,
+    gridX: number,
+    gridY: number,
+    elevUpX: number,
+    elevUpY: number
+  ): Float32Array {
+    const out = new Float32Array(elevUpX * elevUpY);
+    for (let uy = 0; uy < elevUpY; uy++) {
+      const gyF = ((uy + 0.5) / elevUpY) * gridY - 0.5;
+      for (let ux = 0; ux < elevUpX; ux++) {
+        const gxF = ((ux + 0.5) / elevUpX) * gridX - 0.5;
+        out[uy * elevUpX + ux] = this.sampleElevationGrid(elevation, gridX, gridY, gxF, gyF);
       }
     }
     return out;
@@ -343,62 +433,83 @@ export class MapRenderer {
     seed: number,
     naturalCells: NaturalTerrain[],
     elevation: Float32Array,
+    gridX: number,
+    gridY: number,
+    cellSizeM: number,
+    widthM: number,
+    heightM: number,
+    texW: number,
+    texH: number,
     palette: Record<NaturalTerrain, Rgb>
   ): void {
     const tCtx = this.texCanvas.getContext('2d');
     if (!tCtx) return;
 
-    const img = tCtx.createImageData(TEX_DIM, TEX_DIM);
+    const img = tCtx.createImageData(texW, texH);
     const data = img.data;
     const wobbleNoiseX = new ValueNoise2D(seed ^ 0x4b1d2f91);
     const wobbleNoiseY = new ValueNoise2D(seed ^ 0x91e3a715);
 
-    const cellIdxMap = new Uint8Array(GRID_DIM * GRID_DIM);
+    const cellIdxMap = new Uint8Array(gridX * gridY);
     for (let i = 0; i < naturalCells.length; i++) {
       cellIdxMap[i] = NATURAL_TYPES.indexOf(naturalCells[i]);
     }
     const peltoIdx = NATURAL_TYPES.indexOf('PELTO');
+    const vesiIdx = NATURAL_TYPES.indexOf('VESI');
+    const kallioIdx = NATURAL_TYPES.indexOf('KALLIO');
     const paletteArr = NATURAL_TYPES.map((t) => palette[t]);
     const weights = new Float32Array(NATURAL_TYPES.length);
 
-    for (let py = 0; py < TEX_DIM; py++) {
-      const baseGy = ((py + 0.5) / TEX_DIM) * GRID_DIM - 0.5;
-      const wy = ((py + 0.5) / TEX_DIM) * WORLD_SIZE_M;
+    for (let py = 0; py < texH; py++) {
+      const baseGy = ((py + 0.5) / texH) * gridY - 0.5;
+      const wy = ((py + 0.5) / texH) * heightM;
 
-      for (let px = 0; px < TEX_DIM; px++) {
-        const baseGx = ((px + 0.5) / TEX_DIM) * GRID_DIM - 0.5;
-        const wx = ((px + 0.5) / TEX_DIM) * WORLD_SIZE_M;
+      for (let px = 0; px < texW; px++) {
+        const baseGx = ((px + 0.5) / texW) * gridX - 0.5;
+        const wx = ((px + 0.5) / texW) * widthM;
 
-        // Tarkista onko lähellä peltoa -> pidä pellon reuna suoraviivaisempana
-        const cx0 = Math.max(0, Math.min(GRID_DIM - 1, Math.floor(baseGx)));
-        const cy0 = Math.max(0, Math.min(GRID_DIM - 1, Math.floor(baseGy)));
-        const cx1 = Math.min(GRID_DIM - 1, cx0 + 1);
-        const cy1 = Math.min(GRID_DIM - 1, cy0 + 1);
-        const nearField =
-          cellIdxMap[cy0 * GRID_DIM + cx0] === peltoIdx ||
-          cellIdxMap[cy0 * GRID_DIM + cx1] === peltoIdx ||
-          cellIdxMap[cy1 * GRID_DIM + cx0] === peltoIdx ||
-          cellIdxMap[cy1 * GRID_DIM + cx1] === peltoIdx;
+        // Tarkista onko lähellä peltoa/vettä/kalliota -> pidä selkeämpi reunamuoto
+        const cx0 = Math.max(0, Math.min(gridX - 1, Math.floor(baseGx)));
+        const cy0 = Math.max(0, Math.min(gridY - 1, Math.floor(baseGy)));
+        const cx1 = Math.min(gridX - 1, cx0 + 1);
+        const cy1 = Math.min(gridY - 1, cy0 + 1);
+        const c00 = cellIdxMap[cy0 * gridX + cx0];
+        const c10 = cellIdxMap[cy0 * gridX + cx1];
+        const c01 = cellIdxMap[cy1 * gridX + cx0];
+        const c11 = cellIdxMap[cy1 * gridX + cx1];
+        const nearSharpFeature =
+          c00 === peltoIdx ||
+          c10 === peltoIdx ||
+          c01 === peltoIdx ||
+          c11 === peltoIdx ||
+          c00 === vesiIdx ||
+          c10 === vesiIdx ||
+          c01 === vesiIdx ||
+          c11 === vesiIdx ||
+          c00 === kallioIdx ||
+          c10 === kallioIdx ||
+          c01 === kallioIdx ||
+          c11 === kallioIdx;
 
-        const wobbleAmp = nearField ? 0.14 : 0.62;
+        const wobbleAmp = nearSharpFeature ? 0.14 : 0.62;
         const nX = (wobbleNoiseX.sample(wx / 42, wy / 42) - 0.5) * wobbleAmp;
         const nY = (wobbleNoiseY.sample(wx / 42 + 17.3, wy / 42 + 9.1) - 0.5) * wobbleAmp;
 
-        const fx = Math.max(0, Math.min(GRID_DIM - 1.0001, baseGx + nX));
-        const fy = Math.max(0, Math.min(GRID_DIM - 1.0001, baseGy + nY));
+        const fx = Math.max(0, Math.min(gridX - 1.0001, baseGx + nX));
+        const fy = Math.max(0, Math.min(gridY - 1.0001, baseGy + nY));
 
         const x0 = Math.floor(fx);
         const y0 = Math.floor(fy);
-        const x1 = Math.min(GRID_DIM - 1, x0 + 1);
-        const y1 = Math.min(GRID_DIM - 1, y0 + 1);
+        const x1 = Math.min(gridX - 1, x0 + 1);
+        const y1 = Math.min(gridY - 1, y0 + 1);
         const tx = fx - x0;
         const ty = fy - y0;
 
         weights.fill(0);
-        weights[cellIdxMap[y0 * GRID_DIM + x0]] += (1 - tx) * (1 - ty);
-        weights[cellIdxMap[y0 * GRID_DIM + x1]] += tx * (1 - ty);
-        weights[cellIdxMap[y1 * GRID_DIM + x0]] += (1 - tx) * ty;
-        weights[cellIdxMap[y1 * GRID_DIM + x1]] += tx * ty;
+        weights[cellIdxMap[y0 * gridX + x0]] += (1 - tx) * (1 - ty);
+        weights[cellIdxMap[y0 * gridX + x1]] += tx * (1 - ty);
+        weights[cellIdxMap[y1 * gridX + x0]] += (1 - tx) * ty;
+        weights[cellIdxMap[y1 * gridX + x1]] += tx * ty;
 
         let bestIdx = 0;
         let bestW = -1;
@@ -410,21 +521,20 @@ export class MapRenderer {
         }
 
         const rgb = paletteArr[bestIdx];
-        const vesiIdx = NATURAL_TYPES.indexOf('VESI');
 
         // Hienovarainen luode-kaakko -rinnevarjostus (MML rinnevarjostus; vesi täysin tasaisena)
         let hillDelta = 0;
         if (bestIdx !== vesiIdx) {
-          const eL = this.sampleElevationGrid(elevation, baseGx - 0.5, baseGy);
-          const eR = this.sampleElevationGrid(elevation, baseGx + 0.5, baseGy);
-          const eU = this.sampleElevationGrid(elevation, baseGx, baseGy - 0.5);
-          const eD = this.sampleElevationGrid(elevation, baseGx, baseGy + 0.5);
-          const dzdx = (eR - eL) / CELL_SIZE_M;
-          const dzdy = (eD - eU) / CELL_SIZE_M;
+          const eL = this.sampleElevationGrid(elevation, gridX, gridY, baseGx - 0.5, baseGy);
+          const eR = this.sampleElevationGrid(elevation, gridX, gridY, baseGx + 0.5, baseGy);
+          const eU = this.sampleElevationGrid(elevation, gridX, gridY, baseGx, baseGy - 0.5);
+          const eD = this.sampleElevationGrid(elevation, gridX, gridY, baseGx, baseGy + 0.5);
+          const dzdx = (eR - eL) / cellSizeM;
+          const dzdy = (eD - eU) / cellSizeM;
           hillDelta = Math.max(-13, Math.min(9, (-dzdx - dzdy) * 145));
         }
 
-        const off = (py * TEX_DIM + px) * 4;
+        const off = (py * texW + px) * 4;
         data[off] = Math.max(0, Math.min(255, Math.round(rgb[0] + hillDelta)));
         data[off + 1] = Math.max(0, Math.min(255, Math.round(rgb[1] + hillDelta)));
         data[off + 2] = Math.max(0, Math.min(255, Math.round(rgb[2] + hillDelta)));
@@ -438,8 +548,14 @@ export class MapRenderer {
   private renderBiomeBoundaries(
     ctx: CanvasRenderingContext2D,
     naturalCells: NaturalTerrain[],
+    gridX: number,
+    gridY: number,
+    cellSizeM: number,
     scale: number,
-    isSnow: boolean
+    isSnow: boolean,
+    waterPolygons: PolygonFeature[],
+    rockPolygons: PolygonFeature[],
+    palette: Record<NaturalTerrain, Rgb>
   ): void {
     const drawMaskContour = (
       target: NaturalTerrain,
@@ -447,23 +563,23 @@ export class MapRenderer {
       lineWidth: number,
       dash: number[] | null
     ) => {
-      const mask = new Float32Array(GRID_DIM * GRID_DIM);
-      for (let gy = 0; gy < GRID_DIM; gy++) {
-        for (let gx = 0; gx < GRID_DIM; gx++) {
+      const mask = new Float32Array(gridX * gridY);
+      for (let gy = 0; gy < gridY; gy++) {
+        for (let gx = 0; gx < gridX; gx++) {
           let sum = 0;
           let count = 0;
           for (let dy = -1; dy <= 1; dy++) {
             const ny = gy + dy;
-            if (ny < 0 || ny >= GRID_DIM) continue;
+            if (ny < 0 || ny >= gridY) continue;
             for (let dx = -1; dx <= 1; dx++) {
               const nx = gx + dx;
-              if (nx < 0 || nx >= GRID_DIM) continue;
+              if (nx < 0 || nx >= gridX) continue;
               const w = dx === 0 && dy === 0 ? 4 : dx === 0 || dy === 0 ? 2 : 1;
-              if (naturalCells[ny * GRID_DIM + nx] === target) sum += w;
+              if (naturalCells[ny * gridX + nx] === target) sum += w;
               count += w;
             }
           }
-          mask[gy * GRID_DIM + gx] = sum / count;
+          mask[gy * gridX + gx] = sum / count;
         }
       }
 
@@ -474,7 +590,8 @@ export class MapRenderer {
       ctx.lineJoin = 'round';
       if (dash) ctx.setLineDash(dash);
       ctx.beginPath();
-      this.appendMarchingSquares(ctx, mask, GRID_DIM, CELL_SIZE_M * scale, 0.5 * CELL_SIZE_M * scale, 0.48);
+      const cellPx = cellSizeM * scale;
+      this.appendMarchingSquares(ctx, mask, gridX, gridY, cellPx, 0.5 * cellPx, 0.48);
       ctx.stroke();
       ctx.restore();
     };
@@ -485,53 +602,112 @@ export class MapRenderer {
     drawMaskContour('HAKKUU', isSnow ? 'rgba(130,122,90,0.45)' : 'rgba(135,118,68,0.58)', 1.0, [6, 5]);
     // Suon hienovarainen reunaraja
     drawMaskContour('SUO', isSnow ? 'rgba(72,135,168,0.42)' : 'rgba(54,122,158,0.48)', 0.9, [4, 4]);
-    // Järven / lammen terävä MML-rantaviiva
-    drawMaskContour('VESI', isSnow ? '#2D88C8' : '#0B74C4', 1.75, null);
+
+    // Avokalliopaljastumat (vektoripolygonit aidolla kartalla tai maskikontuuri)
+    if (rockPolygons.length > 0) {
+      const rockPath = new Path2D();
+      for (const poly of rockPolygons) {
+        this.appendPolygonRings(rockPath, poly.rings, scale);
+      }
+      const rockRgb = palette.KALLIO;
+      ctx.save();
+      ctx.fillStyle = `rgba(${rockRgb[0]}, ${rockRgb[1]}, ${rockRgb[2]}, 0.72)`;
+      ctx.fill(rockPath, 'evenodd');
+      ctx.strokeStyle = isSnow ? 'rgba(98, 102, 100, 0.58)' : 'rgba(84, 88, 82, 0.62)';
+      ctx.lineWidth = 0.9;
+      ctx.stroke(rockPath);
+      ctx.restore();
+    } else {
+      drawMaskContour('KALLIO', isSnow ? 'rgba(98,102,100,0.50)' : 'rgba(84,88,82,0.55)', 1.0, null);
+    }
+
+    // Järvet ja lammet: aidon karttapaketin vektoripolygonit (saaret huomioiden evenodd-säännöllä) tai Marching Squares
+    if (waterPolygons.length > 0) {
+      const waterPath = new Path2D();
+      for (const poly of waterPolygons) {
+        this.appendPolygonRings(waterPath, poly.rings, scale);
+      }
+      const wRgb = palette.VESI;
+      ctx.save();
+      ctx.fillStyle = `rgb(${wRgb[0]}, ${wRgb[1]}, ${wRgb[2]})`;
+      ctx.fill(waterPath, 'evenodd');
+      ctx.strokeStyle = isSnow ? '#2D88C8' : '#0B74C4';
+      ctx.lineWidth = 1.65;
+      ctx.lineJoin = 'round';
+      ctx.stroke(waterPath);
+      ctx.restore();
+    } else {
+      drawMaskContour('VESI', isSnow ? '#2D88C8' : '#0B74C4', 1.75, null);
+    }
   }
 
   private renderSwampHatching(
     ctx: CanvasRenderingContext2D,
     naturalCells: NaturalTerrain[],
-    scale: number,
+    gridX: number,
+    gridY: number,
+    cellSizeM: number,
+    baseW: number,
+    baseH: number,
+    scaleX: number,
+    scaleY: number,
     isSnow: boolean
   ): void {
-    ctx.save();
-    ctx.strokeStyle = isSnow ? 'rgba(54, 130, 168, 0.56)' : 'rgba(34, 118, 166, 0.68)';
-    ctx.lineWidth = 1.25;
-    ctx.beginPath();
-
     const rowStepPx = 8;
     const sampleStepPx = 6;
 
-    for (let y = 4; y < BASE_CANVAS_PX; y += rowStepPx) {
-      const wy = y / scale;
-      const gy = Math.max(0, Math.min(GRID_DIM - 1, Math.floor(wy / CELL_SIZE_M)));
-      const rowPhase = ((Math.floor(y / rowStepPx) % 2) * 10);
+    const suoPath = new Path2D();
+    const soistumaPath = new Path2D();
 
-      let inRun = false;
-      let runStart = 0;
+    for (let y = 4; y < baseH; y += rowStepPx) {
+      const wy = y / scaleY;
+      const gy = Math.max(0, Math.min(gridY - 1, Math.floor(wy / cellSizeM)));
+      const rowIdx = Math.floor(y / rowStepPx);
+      const rowPhase = (rowIdx % 2) * 10;
 
-      for (let x = 0; x <= BASE_CANVAS_PX; x += sampleStepPx) {
-        const wx = x / scale;
-        const gx = Math.max(0, Math.min(GRID_DIM - 1, Math.floor(wx / CELL_SIZE_M)));
-        const isSuo = x < BASE_CANVAS_PX && naturalCells[gy * GRID_DIM + gx] === 'SUO';
+      let inSuoRun = false;
+      let suoStart = 0;
+      let inSoiRun = false;
+      let soiStart = 0;
 
-        if (isSuo && !inRun) {
-          inRun = true;
-          runStart = x;
-        } else if (!isSuo && inRun) {
-          inRun = false;
-          this.appendDashedHorizSegment(ctx, runStart + 2, x - 2, y, rowPhase);
+      for (let x = 0; x <= baseW; x += sampleStepPx) {
+        const wx = x / scaleX;
+        const gx = Math.max(0, Math.min(gridX - 1, Math.floor(wx / cellSizeM)));
+        const cell = x < baseW ? naturalCells[gy * gridX + gx] : null;
+        const isSuo = cell === 'SUO';
+        const isSoi = cell === 'SOISTUMA' && rowIdx % 2 === 0;
+
+        if (isSuo && !inSuoRun) {
+          inSuoRun = true;
+          suoStart = x;
+        } else if (!isSuo && inSuoRun) {
+          inSuoRun = false;
+          this.appendDashedHorizSegment(suoPath, suoStart + 2, x - 2, y, rowPhase);
+        }
+
+        if (isSoi && !inSoiRun) {
+          inSoiRun = true;
+          soiStart = x;
+        } else if (!isSoi && inSoiRun) {
+          inSoiRun = false;
+          this.appendDashedHorizSegment(soistumaPath, soiStart + 2, x - 2, y, rowPhase);
         }
       }
     }
 
-    ctx.stroke();
+    ctx.save();
+    ctx.strokeStyle = isSnow ? 'rgba(54, 130, 168, 0.56)' : 'rgba(34, 118, 166, 0.68)';
+    ctx.lineWidth = 1.25;
+    ctx.stroke(suoPath);
+
+    ctx.strokeStyle = isSnow ? 'rgba(54, 130, 168, 0.42)' : 'rgba(34, 118, 166, 0.50)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke(soistumaPath);
     ctx.restore();
   }
 
   private appendDashedHorizSegment(
-    ctx: CanvasRenderingContext2D,
+    target: Path2D | CanvasRenderingContext2D,
     x0: number,
     x1: number,
     y: number,
@@ -545,8 +721,8 @@ export class MapRenderer {
       if (mod < dashLen) {
         const segEnd = Math.min(x1, cur + (dashLen - mod));
         if (segEnd - cur >= 4) {
-          ctx.moveTo(cur, y);
-          ctx.lineTo(segEnd, y);
+          target.moveTo(cur, y);
+          target.lineTo(segEnd, y);
         }
         cur = segEnd + (period - dashLen);
       } else {
@@ -560,7 +736,13 @@ export class MapRenderer {
     seed: number,
     naturalCells: NaturalTerrain[],
     elevation: Float32Array,
-    scale: number,
+    gridX: number,
+    gridY: number,
+    cellSizeM: number,
+    widthM: number,
+    heightM: number,
+    scaleX: number,
+    scaleY: number,
     isSnow: boolean
   ): void {
     const rng = new SeededRandom(seed ^ 0x77119933);
@@ -571,15 +753,15 @@ export class MapRenderer {
     const rockPath = new Path2D();
 
     const spacingM = 36;
-    for (let wyBase = 18; wyBase < WORLD_SIZE_M - 18; wyBase += spacingM) {
-      for (let wxBase = 18; wxBase < WORLD_SIZE_M - 18; wxBase += spacingM) {
+    for (let wyBase = 18; wyBase < heightM - 18; wyBase += spacingM) {
+      for (let wxBase = 18; wxBase < widthM - 18; wxBase += spacingM) {
         const wx = wxBase + rng.range(-13, 13);
         const wy = wyBase + rng.range(-13, 13);
-        const gx = Math.max(0, Math.min(GRID_DIM - 1, Math.floor(wx / CELL_SIZE_M)));
-        const gy = Math.max(0, Math.min(GRID_DIM - 1, Math.floor(wy / CELL_SIZE_M)));
-        const t = naturalCells[gy * GRID_DIM + gx];
-        const px = wx * scale;
-        const py = wy * scale;
+        const gx = Math.max(0, Math.min(gridX - 1, Math.floor(wx / cellSizeM)));
+        const gy = Math.max(0, Math.min(gridY - 1, Math.floor(wy / cellSizeM)));
+        const t = naturalCells[gy * gridX + gx];
+        const px = wx * scaleX;
+        const py = wy * scaleY;
 
         if (t === 'TAIMIKKO' && rng.next() < 0.72) {
           // MML-taimikko / tiheikkö: pieni vihreä pystyverso/haarukka
@@ -600,13 +782,18 @@ export class MapRenderer {
           hakkuuPath.lineTo(px + 2.2, py + 1.2);
           hakkuuPath.moveTo(px, py + 1.2);
           hakkuuPath.lineTo(px + 0.8, py - 2.2);
+        } else if (t === 'KALLIO' && rng.next() < 0.46) {
+          // Avokallion hienovarainen kivimerkintä
+          rockPath.moveTo(px - 2.4, py + 1.3);
+          rockPath.lineTo(px - 0.2, py - 1.8);
+          rockPath.lineTo(px + 2.4, py + 1.3);
         }
 
         // Jyrkemmät rinteet -> pieni MML-kivi/kalliopaljastuma-täplä
-        if (gx > 1 && gx < GRID_DIM - 2 && gy > 1 && gy < GRID_DIM - 2) {
-          if (t !== 'SUO' && t !== 'PELTO' && t !== 'VESI') {
-            const slopeX = Math.abs(elevation[gy * GRID_DIM + gx + 1] - elevation[gy * GRID_DIM + gx - 1]);
-            const slopeY = Math.abs(elevation[(gy + 1) * GRID_DIM + gx] - elevation[(gy - 1) * GRID_DIM + gx]);
+        if (gx > 1 && gx < gridX - 2 && gy > 1 && gy < gridY - 2) {
+          if (t !== 'SUO' && t !== 'PELTO' && t !== 'VESI' && t !== 'KALLIO') {
+            const slopeX = Math.abs(elevation[gy * gridX + gx + 1] - elevation[gy * gridX + gx - 1]);
+            const slopeY = Math.abs(elevation[(gy + 1) * gridX + gx] - elevation[(gy - 1) * gridX + gx]);
             if (slopeX + slopeY > 3.6 && rng.next() < 0.48) {
               rockPath.moveTo(px - 2.5, py + 1.5);
               rockPath.lineTo(px - 0.2, py - 2.0);
@@ -640,7 +827,14 @@ export class MapRenderer {
   private renderMmlContours(
     ctx: CanvasRenderingContext2D,
     elevUp: Float32Array,
+    elevUpX: number,
+    elevUpY: number,
     naturalCells: NaturalTerrain[],
+    gridX: number,
+    gridY: number,
+    cellSizeM: number,
+    widthM: number,
+    heightM: number,
     scale: number,
     isSnow: boolean,
     palette: Record<NaturalTerrain, Rgb>
@@ -654,7 +848,7 @@ export class MapRenderer {
 
     const startLevel = Math.ceil(minE / 5) * 5;
     const endLevel = Math.floor(maxE / 5) * 5;
-    const cellPx = (WORLD_SIZE_M / ELEV_UP_DIM) * scale;
+    const cellPx = (widthM / elevUpX) * scale;
     const offsetPx = 0.5 * cellPx;
 
     const minorPath = new Path2D();
@@ -664,22 +858,33 @@ export class MapRenderer {
     for (let level = startLevel; level <= endLevel; level += 5) {
       const isMajor = level % 20 === 0;
       const targetPath = isMajor ? majorPath : minorPath;
-      const collectLabel = isMajor ? [] as ContourLabel[] : null;
+      const collectLabel = isMajor ? ([] as ContourLabel[]) : null;
 
-      this.appendMarchingSquares(targetPath, elevUp, ELEV_UP_DIM, cellPx, offsetPx, level, collectLabel, scale);
+      this.appendMarchingSquares(
+        targetPath,
+        elevUp,
+        elevUpX,
+        elevUpY,
+        cellPx,
+        offsetPx,
+        level,
+        collectLabel,
+        scale
+      );
 
       if (collectLabel && collectLabel.length > 0) {
-        // Valitse korkeintaan 2–3 hyvin erillään olevaa korkeuslukupaikkaa per pääkäyrä
-        const step = Math.max(1, Math.floor(collectLabel.length / 3));
+        // Valitse korkeintaan 2–4 hyvin erillään olevaa korkeuslukupaikkaa per pääkäyrä
+        const maxPerLevel = widthM > 4000 ? 4 : 3;
+        const step = Math.max(1, Math.floor(collectLabel.length / maxPerLevel));
         const picked: ContourLabel[] = [];
         for (let i = Math.floor(step * 0.4); i < collectLabel.length; i += step) {
           const cand = collectLabel[i];
-          if (cand.wx < 160 || cand.wx > WORLD_SIZE_M - 160 || cand.wy < 160 || cand.wy > WORLD_SIZE_M - 160) {
+          if (cand.wx < 160 || cand.wx > widthM - 160 || cand.wy < 160 || cand.wy > heightM - 160) {
             continue;
           }
           if (picked.every((p) => Math.hypot(p.wx - cand.wx, p.wy - cand.wy) > 650)) {
             picked.push(cand);
-            if (picked.length >= 3) break;
+            if (picked.length >= maxPerLevel) break;
           }
         }
         labels.push(...picked);
@@ -702,9 +907,9 @@ export class MapRenderer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const lbl of labels) {
-      const gx = Math.max(0, Math.min(GRID_DIM - 1, Math.floor(lbl.wx / CELL_SIZE_M)));
-      const gy = Math.max(0, Math.min(GRID_DIM - 1, Math.floor(lbl.wy / CELL_SIZE_M)));
-      const bg = palette[naturalCells[gy * GRID_DIM + gx]];
+      const gx = Math.max(0, Math.min(gridX - 1, Math.floor(lbl.wx / cellSizeM)));
+      const gy = Math.max(0, Math.min(gridY - 1, Math.floor(lbl.wy / cellSizeM)));
+      const bg = palette[naturalCells[gy * gridX + gx]];
       let ang = lbl.angle;
       if (ang > Math.PI / 2) ang -= Math.PI;
       if (ang < -Math.PI / 2) ang += Math.PI;
@@ -723,10 +928,208 @@ export class MapRenderer {
     ctx.restore();
   }
 
+  private renderDitches(
+    ctx: CanvasRenderingContext2D,
+    ditches: PolylineFeature[],
+    scale: number,
+    isSnow: boolean
+  ): void {
+    if (ditches.length === 0) return;
+    const thinPath = new Path2D();
+    const mainPath = new Path2D();
+    let hasThin = false;
+    let hasMain = false;
+
+    for (const d of ditches) {
+      if (d.points.length < 2) continue;
+      if (d.widthM >= 5.3) {
+        this.appendSmoothPolyline(mainPath, d.points, scale);
+        hasMain = true;
+      } else {
+        this.appendSmoothPolyline(thinPath, d.points, scale);
+        hasThin = true;
+      }
+    }
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = isSnow ? '#3A89C4' : '#1872B8';
+    if (hasThin) {
+      ctx.lineWidth = 1.85;
+      ctx.stroke(thinPath);
+    }
+    if (hasMain) {
+      ctx.lineWidth = 2.7;
+      ctx.stroke(mainPath);
+    }
+    ctx.restore();
+  }
+
+  private renderRoads(
+    ctx: CanvasRenderingContext2D,
+    roads: PolylineFeature[],
+    presetId: MapPresetId,
+    isRealMapPack: boolean,
+    scale: number,
+    isSnow: boolean
+  ): void {
+    if (roads.length === 0) return;
+
+    const farmPath = new Path2D();
+    const forestPath = new Path2D();
+    const highwayPath = new Path2D();
+    let hasFarm = false;
+    let hasForest = false;
+    let hasHighway = false;
+
+    for (const road of roads) {
+      if (road.points.length < 2) continue;
+      if (road.kind === 'PELTOTIE') {
+        this.appendSmoothPolyline(farmPath, road.points, scale);
+        hasFarm = true;
+      } else if (road.kind === 'TIE') {
+        this.appendSmoothPolyline(highwayPath, road.points, scale);
+        hasHighway = true;
+      } else if (
+        !isRealMapPack &&
+        (presetId === 'poyrysjarvi' || presetId === 'riihioja' || presetId === 'kangasmaki')
+      ) {
+        this.appendSmoothPolyline(highwayPath, road.points, scale);
+        hasHighway = true;
+      } else {
+        this.appendSmoothPolyline(forestPath, road.points, scale);
+        hasForest = true;
+      }
+    }
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    if (hasFarm) {
+      ctx.strokeStyle = '#3A2D21';
+      ctx.lineWidth = 4.4;
+      ctx.stroke(farmPath);
+      ctx.strokeStyle = isSnow ? '#F3EAD4' : '#F2E3BE';
+      ctx.lineWidth = 2.2;
+      ctx.stroke(farmPath);
+    }
+
+    if (hasForest) {
+      const isVillage = !isRealMapPack && presetId === 'peltokyla';
+      ctx.strokeStyle = isVillage ? '#1D1814' : '#241D17';
+      ctx.lineWidth = isVillage ? 7.4 : 6.0;
+      ctx.stroke(forestPath);
+      ctx.strokeStyle = isVillage
+        ? isSnow
+          ? '#F09751'
+          : '#ED7D2B'
+        : isSnow
+        ? '#E6B770'
+        : '#E5A346';
+      ctx.lineWidth = isVillage ? 4.6 : 3.6;
+      ctx.stroke(forestPath);
+    }
+
+    if (hasHighway) {
+      ctx.strokeStyle = '#1D1614';
+      ctx.lineWidth = 7.6;
+      ctx.stroke(highwayPath);
+      ctx.strokeStyle = isSnow ? '#E36B58' : '#D63826';
+      ctx.lineWidth = 4.8;
+      ctx.stroke(highwayPath);
+    }
+
+    ctx.restore();
+  }
+
+  private renderRailways(ctx: CanvasRenderingContext2D, railways: PolylineFeature[], scale: number): void {
+    const linePath = new Path2D();
+    const tiePath = new Path2D();
+    const tieStepPx = 12;
+    const halfTiePx = 3.6;
+
+    for (const rw of railways) {
+      if (rw.points.length < 2) continue;
+      linePath.moveTo(rw.points[0].x * scale, rw.points[0].y * scale);
+      let carryPx = 0;
+
+      for (let i = 1; i < rw.points.length; i++) {
+        const x0 = rw.points[i - 1].x * scale;
+        const y0 = rw.points[i - 1].y * scale;
+        const x1 = rw.points[i].x * scale;
+        const y1 = rw.points[i].y * scale;
+        linePath.lineTo(x1, y1);
+
+        const segLen = Math.hypot(x1 - x0, y1 - y0);
+        if (segLen < 1e-3) continue;
+        const nx = -(y1 - y0) / segLen;
+        const ny = (x1 - x0) / segLen;
+        const ux = (x1 - x0) / segLen;
+        const uy = (y1 - y0) / segLen;
+
+        let d = carryPx;
+        while (d <= segLen) {
+          const tx = x0 + ux * d;
+          const ty = y0 + uy * d;
+          tiePath.moveTo(tx - nx * halfTiePx, ty - ny * halfTiePx);
+          tiePath.lineTo(tx + nx * halfTiePx, ty + ny * halfTiePx);
+          d += tieStepPx;
+        }
+        carryPx = d - segLen;
+      }
+    }
+
+    ctx.save();
+    ctx.lineCap = 'butt';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 4.2;
+    ctx.stroke(linePath);
+    ctx.strokeStyle = '#1E2429';
+    ctx.lineWidth = 2.1;
+    ctx.stroke(linePath);
+    ctx.lineWidth = 1.4;
+    ctx.stroke(tiePath);
+    ctx.restore();
+  }
+
+  private renderBuildings(
+    ctx: CanvasRenderingContext2D,
+    buildings: PolygonFeature[],
+    scale: number,
+    isSnow: boolean
+  ): void {
+    const path = new Path2D();
+    for (const b of buildings) {
+      this.appendPolygonRings(path, b.rings, scale);
+    }
+    ctx.save();
+    ctx.fillStyle = isSnow ? '#332922' : '#261E18';
+    ctx.fill(path, 'evenodd');
+    ctx.strokeStyle = '#120E0B';
+    ctx.lineWidth = 0.8;
+    ctx.stroke(path);
+    ctx.restore();
+  }
+
+  private appendPolygonRings(target: Path2D, rings: Vec2[][], scale: number): void {
+    for (const ring of rings) {
+      if (ring.length < 3) continue;
+      target.moveTo(ring[0].x * scale, ring[0].y * scale);
+      for (let i = 1; i < ring.length; i++) {
+        target.lineTo(ring[i].x * scale, ring[i].y * scale);
+      }
+      target.closePath();
+    }
+  }
+
   private appendMarchingSquares(
     target: Path2D | CanvasRenderingContext2D,
     grid: Float32Array,
-    dim: number,
+    nx: number,
+    ny: number,
     cellPx: number,
     offsetPx: number,
     level: number,
@@ -755,13 +1158,13 @@ export class MapRenderer {
       }
     };
 
-    for (let gy = 0; gy < dim - 1; gy++) {
+    for (let gy = 0; gy < ny - 1; gy++) {
       const yTop = gy * cellPx + offsetPx;
       const yBot = yTop + cellPx;
-      const row0 = gy * dim;
-      const row1 = (gy + 1) * dim;
+      const row0 = gy * nx;
+      const row1 = (gy + 1) * nx;
 
-      for (let gx = 0; gx < dim - 1; gx++) {
+      for (let gx = 0; gx < nx - 1; gx++) {
         const vTL = grid[row0 + gx];
         const vTR = grid[row0 + gx + 1];
         const vBR = grid[row1 + gx + 1];
@@ -835,21 +1238,20 @@ export class MapRenderer {
     }
   }
 
-  private traceSmoothPolyline(ctx: CanvasRenderingContext2D, points: Vec2[], scale: number): void {
+  private appendSmoothPolyline(target: Path2D, points: Vec2[], scale: number): void {
     if (points.length === 0) return;
-    ctx.beginPath();
-    ctx.moveTo(points[0].x * scale, points[0].y * scale);
+    target.moveTo(points[0].x * scale, points[0].y * scale);
     if (points.length === 2) {
-      ctx.lineTo(points[1].x * scale, points[1].y * scale);
+      target.lineTo(points[1].x * scale, points[1].y * scale);
       return;
     }
     for (let i = 1; i < points.length - 1; i++) {
-      const xc = ((points[i].x + points[i + 1].x) * 0.5) * scale;
-      const yc = ((points[i].y + points[i + 1].y) * 0.5) * scale;
-      ctx.quadraticCurveTo(points[i].x * scale, points[i].y * scale, xc, yc);
+      const xc = (points[i].x + points[i + 1].x) * 0.5 * scale;
+      const yc = (points[i].y + points[i + 1].y) * 0.5 * scale;
+      target.quadraticCurveTo(points[i].x * scale, points[i].y * scale, xc, yc);
     }
     const last = points[points.length - 1];
-    ctx.lineTo(last.x * scale, last.y * scale);
+    target.lineTo(last.x * scale, last.y * scale);
   }
 
   private traceCulledDecimatedPath(
@@ -949,11 +1351,12 @@ export class MapRenderer {
 
     // 1. Piirrä esirenderöity MML-maastopohja
     const topLeft = worldToScreen(0, 0);
-    const sizePx = WORLD_SIZE_M * cam.pxPerMeter;
-    ctx.drawImage(this.baseCanvas, topLeft.x, topLeft.y, sizePx, sizePx);
+    const drawW = engine.map.widthM * cam.pxPerMeter;
+    const drawH = engine.map.heightM * cam.pxPerMeter;
+    ctx.drawImage(this.baseCanvas, topLeft.x, topLeft.y, drawW, drawH);
 
     // 1b. Terävät karttanimistöt (MML-typografia valkoisella reunuksella ruututarkkuudella)
-    this.renderMapLabels(ctx, engine, worldToScreen, cam.pxPerMeter);
+    this.renderMapLabels(ctx, width, height, engine, worldToScreen, cam.pxPerMeter);
 
     // 2. Kehittäjätilan tai jälkianalyysin tiedot
     if (opts.devMode || opts.replayMode) {
@@ -1376,6 +1779,8 @@ export class MapRenderer {
 
   private renderMapLabels(
     ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
     engine: SimulationEngine,
     worldToScreen: (wx: number, wy: number) => Vec2,
     pxPerMeter: number
@@ -1386,26 +1791,58 @@ export class MapRenderer {
     ctx.lineJoin = 'round';
 
     const baseSize = Math.max(10, Math.min(13.5, 9.5 + pxPerMeter * 3.2));
+    const placedBoxes: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+    const collides = (x0: number, y0: number, x1: number, y1: number): boolean =>
+      placedBoxes.some((b) => x0 < b.x1 && x1 > b.x0 && y0 < b.y1 && y1 > b.y0);
+
+    // Järjestä tärkeimmät paikat ensin, jotta MML-nimistö ei mene päällekkäin
+    const sortedPlaces =
+      engine.map.places.length > 20
+        ? [...engine.map.places].sort((a, b) => (b.importance ?? 160) - (a.importance ?? 160))
+        : engine.map.places;
 
     // Maastopaikkojen nimet MML-tyyliin
-    for (const place of engine.map.places) {
+    for (const place of sortedPlaces) {
       const sp = worldToScreen(place.pos.x, place.pos.y);
+      if (sp.x < -140 || sp.x > width + 140 || sp.y < -60 || sp.y > height + 60) {
+        continue;
+      }
+
+      const imp = place.importance ?? 165;
+      if (pxPerMeter < 0.24 && imp < 185) continue;
+      if (pxPerMeter < 0.34 && imp < 155) continue;
+
+      const sizeAdjust = imp >= 220 ? 1.5 : imp <= 145 ? -1.0 : 0;
+      const fontPx = Math.max(9.5, Math.round(baseSize + sizeAdjust));
       let label = place.name;
 
       if (place.kind === 'VESI') {
-        ctx.font = `italic 700 ${Math.round(baseSize)}px "Plus Jakarta Sans", sans-serif`;
+        ctx.font = `italic 700 ${fontPx}px "Plus Jakarta Sans", sans-serif`;
         ctx.fillStyle = '#0A64B0';
       } else if (place.kind === 'SUO') {
-        ctx.font = `italic 600 ${Math.round(baseSize)}px "Plus Jakarta Sans", sans-serif`;
+        ctx.font = `italic 600 ${fontPx}px "Plus Jakarta Sans", sans-serif`;
         ctx.fillStyle = '#15527C';
       } else if (place.kind === 'PELTO') {
-        ctx.font = `600 ${Math.round(baseSize - 0.5)}px "Plus Jakarta Sans", sans-serif`;
+        ctx.font = `600 ${Math.max(9, fontPx - 0.5)}px "Plus Jakarta Sans", sans-serif`;
         ctx.fillStyle = '#4A3818';
       } else {
-        ctx.font = `700 ${Math.round(baseSize)}px "Plus Jakarta Sans", sans-serif`;
+        ctx.font = `700 ${fontPx}px "Plus Jakarta Sans", sans-serif`;
         ctx.fillStyle = '#1C241E';
         label = place.name.toUpperCase();
       }
+
+      const tw = ctx.measureText(label).width;
+      const padX = 8;
+      const padY = 5;
+      const bx0 = sp.x - tw * 0.5 - padX;
+      const bx1 = sp.x + tw * 0.5 + padX;
+      const by0 = sp.y - fontPx * 0.5 - padY;
+      const by1 = sp.y + fontPx * 0.5 + padY;
+
+      if (engine.map.places.length > 25 && collides(bx0, by0, bx1, by1)) {
+        continue;
+      }
+      placedBoxes.push({ x0: bx0, y0: by0, x1: bx1, y1: by1 });
 
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.90)';
       ctx.lineWidth = 3.2;
@@ -1434,15 +1871,38 @@ export class MapRenderer {
       }
     }
 
-    // Teiden nimet suoraan tien suuntaisesti lähempänä zoomatessa
+    // Teiden nimet suoraan tien suuntaisesti lähempänä zoomatessa (vältetään saman tien toistuvaa nimeämistä)
     if (pxPerMeter >= 0.36) {
       ctx.font = 'italic 600 10px "Plus Jakarta Sans", sans-serif';
+      const labeledRoadPositions = new Map<string, Vec2[]>();
+
       for (const road of engine.map.roads) {
-        if (!road.nameFi || road.points.length < 3) continue;
+        if (!road.nameFi || road.points.length < 2) continue;
+
+        let roadLen = 0;
+        for (let i = 1; i < road.points.length; i++) {
+          roadLen += Math.hypot(road.points[i].x - road.points[i - 1].x, road.points[i].y - road.points[i - 1].y);
+        }
+        if (roadLen < 120) continue;
+
         const midIdx = Math.floor(road.points.length * 0.45);
         const pA = road.points[Math.max(0, midIdx - 1)];
         const pB = road.points[Math.min(road.points.length - 1, midIdx + 1)];
         const sp = worldToScreen(road.points[midIdx].x, road.points[midIdx].y);
+        if (sp.x < -80 || sp.x > width + 80 || sp.y < -40 || sp.y > height + 40) {
+          continue;
+        }
+
+        const prevList = labeledRoadPositions.get(road.nameFi) ?? [];
+        if (prevList.some((p) => Math.hypot(p.x - sp.x, p.y - sp.y) < 280)) {
+          continue;
+        }
+        if (collides(sp.x - 42, sp.y - 14, sp.x + 42, sp.y + 4)) {
+          continue;
+        }
+        prevList.push(sp);
+        labeledRoadPositions.set(road.nameFi, prevList);
+
         let ang = Math.atan2(pB.y - pA.y, pB.x - pA.x);
         if (ang > Math.PI / 2) ang -= Math.PI;
         if (ang < -Math.PI / 2) ang += Math.PI;
