@@ -697,8 +697,8 @@ export const KennelModal: React.FC<KennelModalProps> = ({
   const { t } = useI18n();
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#141A16]/65 p-3 sm:p-4 backdrop-blur-xs">
-      <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[#D4D9D2] bg-[#FAFBF9] shadow-xl">
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#E3E7E1] px-5 py-3.5 sm:px-6">
+      <div className="flex max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-1.5rem)] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[#D4D9D2] bg-[#FAFBF9] shadow-xl">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#E3E7E1] px-4 py-3 sm:px-6 sm:py-3.5">
           <div>
             <h2 className="font-display text-lg font-bold text-[#1A201C]">
               {isCareerMode ? t.kennelModalTitleCareer : t.kennelModalTitle}
@@ -712,7 +712,7 @@ export const KennelModal: React.FC<KennelModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-[#5A655E] hover:bg-[#ECEEE9] hover:text-[#1A201C]"
+              className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg p-1.5 text-[#5A655E] hover:bg-[#ECEEE9] hover:text-[#1A201C]"
               title={t.closeBtn}
             >
               <X className="h-4 w-4" />
@@ -720,7 +720,7 @@ export const KennelModal: React.FC<KennelModalProps> = ({
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-5 sm:p-6">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
           <KennelBoard
             kennel={kennel}
             onUpdateKennel={onUpdateKennel}
@@ -732,11 +732,11 @@ export const KennelModal: React.FC<KennelModalProps> = ({
           />
         </div>
 
-        <div className="flex shrink-0 justify-end border-t border-[#E3E7E1] bg-[#FAFBF9] px-5 py-3 sm:px-6">
+        <div className="flex shrink-0 justify-end border-t border-[#E3E7E1] bg-[#FAFBF9] px-4 py-3 sm:px-6">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-[#28312B] px-5 py-2 text-xs font-semibold text-white hover:bg-[#1A201C]"
+            className="min-h-[44px] rounded-lg bg-[#28312B] px-5 py-2 text-xs font-semibold text-white hover:bg-[#1A201C]"
           >
             {t.closeBtn}
           </button>

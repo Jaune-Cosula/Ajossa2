@@ -471,16 +471,16 @@ export const GuideModal: React.FC<GuideModalProps> = ({ onClose }) => {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#141A16]/65 p-3 sm:p-4 backdrop-blur-xs">
-      <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[#D4D9D2] bg-[#FAFBF9] shadow-xl">
+      <div className="flex max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-1.5rem)] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[#D4D9D2] bg-[#FAFBF9] shadow-xl">
         {/* Otsikkopalkki */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#E3E7E1] px-5 py-3.5 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#2F5233]/25 bg-[#EDF3EE] text-[#2F5233]">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#E3E7E1] px-4 py-3 sm:px-6 sm:py-3.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#2F5233]/25 bg-[#EDF3EE] text-[#2F5233]">
               <Compass className="h-4 w-4" />
             </div>
-            <div>
-              <h2 className="font-display text-lg font-bold text-[#1A201C]">{t.guideModalTitle}</h2>
-              <p className="text-xs text-[#5A655E]">{t.guideModalSubtitle}</p>
+            <div className="min-w-0">
+              <h2 className="font-display text-base font-bold text-[#1A201C] sm:text-lg truncate">{t.guideModalTitle}</h2>
+              <p className="text-xs text-[#5A655E] truncate">{t.guideModalSubtitle}</p>
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -488,7 +488,7 @@ export const GuideModal: React.FC<GuideModalProps> = ({ onClose }) => {
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-[#5A655E] hover:bg-[#ECEEE9] hover:text-[#1A201C]"
+              className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg p-1.5 text-[#5A655E] hover:bg-[#ECEEE9] hover:text-[#1A201C]"
               title={t.closeBtn}
             >
               <X className="h-4 w-4" />
@@ -528,15 +528,15 @@ export const GuideModal: React.FC<GuideModalProps> = ({ onClose }) => {
         </div>
 
         {/* Alatunniste */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[#E3E7E1] bg-[#FAFBF9] px-5 py-3 sm:px-6">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[#E3E7E1] bg-[#FAFBF9] px-4 py-3 sm:px-6">
           <div className="flex items-center gap-1.5 text-[11px] text-[#5A655E]">
-            <BookOpen className="h-3.5 w-3.5 text-[#2F5233]" />
+            <BookOpen className="h-3.5 w-3.5 shrink-0 text-[#2F5233]" />
             <span>{lang === 'en' ? 'Tip: Switch FI / EN above anytime' : 'Vinkki: Voit vaihtaa ohjeen kielen ylhäältä (FI / EN)'}</span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-[#28312B] px-5 py-2 text-xs font-semibold text-white hover:bg-[#1A201C]"
+            className="min-h-[44px] shrink-0 rounded-lg bg-[#28312B] px-5 py-2 text-xs font-semibold text-white hover:bg-[#1A201C]"
           >
             {t.closeBtn}
           </button>

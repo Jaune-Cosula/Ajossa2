@@ -111,8 +111,8 @@ export const StartModal: React.FC<StartModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#141A16]/65 p-3 sm:p-4 backdrop-blur-xs">
-      <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[#D4D9D2] bg-[#FAFBF9] shadow-xl">
-        <div className="shrink-0 border-b border-[#E3E7E1] px-5 py-3.5 sm:px-6">
+      <div className="flex max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-1.5rem)] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[#D4D9D2] bg-[#FAFBF9] shadow-xl">
+        <div className="shrink-0 border-b border-[#E3E7E1] px-4 py-3 sm:px-6 sm:py-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h1 className="font-display text-xl font-bold tracking-tight text-[#1A201C] sm:text-2xl">
@@ -194,7 +194,7 @@ export const StartModal: React.FC<StartModalProps> = ({
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-5 sm:p-6">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
           {tab === 'TARHA' ? (
             <KennelBoard
               kennel={kennel}
@@ -558,7 +558,7 @@ export const StartModal: React.FC<StartModalProps> = ({
                         {t.manageKennel}
                       </button>
                     </div>
-                    <div className="mt-2 grid grid-cols-2 gap-1.5">
+                    <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                       {kennel.dogs.map((kDog) => {
                         const active = kDog.id === selectedKennelDog.id;
                         const barkMin = Math.round(kDog.totalBarkingDriveTimeSec / 60);
@@ -621,7 +621,7 @@ export const StartModal: React.FC<StartModalProps> = ({
           )}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[#E3E7E1] bg-[#FAFBF9] px-5 py-3.5 sm:px-6">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-t border-[#E3E7E1] bg-[#FAFBF9] px-4 py-3 sm:px-6 sm:py-3.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <input
               ref={fileInputRef}
@@ -637,7 +637,7 @@ export const StartModal: React.FC<StartModalProps> = ({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex items-center gap-1.5 rounded-lg border border-[#C6CDC4] bg-white px-3.5 py-2 text-xs font-semibold text-[#28312B] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap"
+              className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#C6CDC4] bg-white px-3.5 py-2 text-xs font-semibold text-[#28312B] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap"
             >
               <Upload className="h-3.5 w-3.5 text-[#2F5233]" />
               <span>{t.loadGameFileBtn}</span>
@@ -653,12 +653,12 @@ export const StartModal: React.FC<StartModalProps> = ({
             )}
           </div>
 
-          <div className="flex w-full flex-wrap items-center justify-end gap-3 sm:w-auto">
+          <div className="flex w-full flex-wrap items-center justify-end gap-2.5 sm:w-auto sm:gap-3">
             {onResume && (
               <button
                 type="button"
                 onClick={onResume}
-                className="w-full rounded-lg border border-[#C6CDC4] bg-white px-5 py-2.5 text-sm font-semibold text-[#1A201C] transition-colors hover:bg-[#F2F4F0] sm:w-auto whitespace-nowrap"
+                className="min-h-[44px] w-full rounded-lg border border-[#C6CDC4] bg-white px-5 py-2.5 text-sm font-semibold text-[#1A201C] transition-colors hover:bg-[#F2F4F0] sm:w-auto whitespace-nowrap"
               >
                 {t.resumeHuntBtn}
               </button>
@@ -667,7 +667,7 @@ export const StartModal: React.FC<StartModalProps> = ({
               type="button"
               disabled={isStarting}
               onClick={onStart}
-              className="w-full rounded-lg bg-[#2F5233] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#254229] disabled:opacity-60 sm:w-auto whitespace-nowrap"
+              className="min-h-[44px] w-full rounded-lg bg-[#2F5233] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#254229] disabled:opacity-60 sm:w-auto whitespace-nowrap"
             >
               {isStarting
                 ? lang === 'en'

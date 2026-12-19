@@ -311,6 +311,25 @@ interface TranslationDict {
   devTestScenarios: string;
   devTestScenariosSub: string;
   devAiLog: string;
+
+  // Mobile HUD & Device Mode
+  mobileSpeedBtnTitle: string;
+  mobileMenuBtn: string;
+  mobileDogBtn: string;
+  mobileFieldBtn: string;
+  mobileRadarBtn: string;
+  mobileTabRadar: string;
+  mobileTabField: string;
+  mobileTabTrial: string;
+  mobileTabDev: string;
+  mobileLayoutSectionTitle: string;
+  mobileLayoutAuto: (detectedMobile: boolean) => string;
+  mobileLayoutMobile: string;
+  mobileLayoutDesktop: string;
+  mobileCloseMenu: string;
+  mobileSwitchToMobileBtn: string;
+  mobileTapToolHint: (toolLabel: string) => string;
+  mobileHeat2ReadyShort: string;
 }
 
 const FI_DICT: TranslationDict = {
@@ -631,6 +650,25 @@ const FI_DICT: TranslationDict = {
   devTestScenarios: 'Toistettavat testitilanteet',
   devTestScenariosSub: 'Lataa valmis siemenlukuasetelma tekoälyn arviointiin:',
   devAiLog: 'Tekoälyn tapahtumaloki',
+
+  mobileSpeedBtnTitle: 'Valitse simulaation nopeus',
+  mobileMenuBtn: 'Valikko',
+  mobileDogBtn: 'Koira',
+  mobileFieldBtn: 'Maasto',
+  mobileRadarBtn: 'Tutka',
+  mobileTabRadar: 'Tutka',
+  mobileTabField: 'Passit & Loki',
+  mobileTabTrial: 'Ajokoe',
+  mobileTabDev: 'Kehitys',
+  mobileLayoutSectionTitle: 'Käyttöliittymä',
+  mobileLayoutAuto: (detectedMobile) =>
+    detectedMobile ? 'Automaattinen (Mobiili)' : 'Automaattinen (Selain)',
+  mobileLayoutMobile: 'Mobiili',
+  mobileLayoutDesktop: 'Työpöytä',
+  mobileCloseMenu: 'Sulje valikko',
+  mobileSwitchToMobileBtn: 'Mobiilinäkymä',
+  mobileTapToolHint: (toolLabel) => `Napauta karttaa: ${toolLabel}`,
+  mobileHeat2ReadyShort: 'Siirry 2. erään',
 };
 
 const EN_DICT: TranslationDict = {
@@ -951,6 +989,25 @@ const EN_DICT: TranslationDict = {
   devTestScenarios: 'Deterministic test scenarios',
   devTestScenariosSub: 'Load a preset seed & state to evaluate AI behavior:',
   devAiLog: 'AI event log',
+
+  mobileSpeedBtnTitle: 'Select simulation speed',
+  mobileMenuBtn: 'Menu',
+  mobileDogBtn: 'Hound',
+  mobileFieldBtn: 'Field',
+  mobileRadarBtn: 'Radar',
+  mobileTabRadar: 'Radar',
+  mobileTabField: 'Stands & Log',
+  mobileTabTrial: 'Trial',
+  mobileTabDev: 'Dev',
+  mobileLayoutSectionTitle: 'Interface Layout',
+  mobileLayoutAuto: (detectedMobile) =>
+    detectedMobile ? 'Auto (Mobile)' : 'Auto (Desktop)',
+  mobileLayoutMobile: 'Mobile',
+  mobileLayoutDesktop: 'Desktop',
+  mobileCloseMenu: 'Close menu',
+  mobileSwitchToMobileBtn: 'Mobile view',
+  mobileTapToolHint: (toolLabel) => `Tap map: ${toolLabel}`,
+  mobileHeat2ReadyShort: 'Move to Heat 2',
 };
 
 interface I18nContextValue {

@@ -14,6 +14,7 @@ import {
   Plus,
   Radio,
   RotateCcw,
+  Smartphone,
   Volume2,
   VolumeX,
   Wrench,
@@ -26,7 +27,16 @@ import { DeveloperPanel } from './components/DeveloperPanel';
 import { EncounterOverlay } from './components/EncounterOverlay';
 import { GuideModal } from './components/GuideModal';
 import { KennelModal } from './components/KennelModal';
+import {
+  MapToolMode,
+  MobileBottomDock,
+  MobilePopoverId,
+  MobileRadarSheet,
+  MobileSheetTab,
+  MobileTopBar,
+} from './components/MobileHud';
 import { StartModal } from './components/StartModal';
+import { useDeviceMode } from './hooks/useDeviceMode';
 import { LanguageSwitcher, useI18n } from './i18n';
 import {
   formatDurationLoc,
@@ -85,8 +95,6 @@ import {
 } from './sim/types';
 import { formatClockTime, WEATHER_PRESETS } from './sim/weather';
 
-type MapToolMode = 'LIIKU' | 'PASSI' | 'MERKINTA';
-
 const SPEED_OPTIONS: TimeSpeedOption[] = [0, 1, 2, 5, 10, 20];
 const FIXED_SIM_DT = 0.5; // sekuntia simulaatioaikaa per fysiikka-askel
 const AUTOSHOOT_PREF_KEY = 'ajossa_autoshoot_v1';
@@ -103,6 +111,7 @@ export default function App() {
   const { lang, t } = useI18n();
   const langRef = useRef(lang);
   langRef.current = lang;
+  const { detectedMobile, layoutPreference, setLayoutPreference, isMobileLayout } = useDeviceMode();
 
   // Aloitus- ja istuntotilat
   const [showStartModal, setShowStartModal] = useState(true);
@@ -135,6 +144,9 @@ export default function App() {
   const [showScentOverlay, setShowScentOverlay] = useState(true);
   const [showHareRanges, setShowHareRanges] = useState(true);
   const [mapTool, setMapTool] = useState<MapToolMode>('LIIKU');
+  const [mobilePopover, setMobilePopover] = useState<MobilePopoverId>(null);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [mobileSheetTab, setMobileSheetTab] = useState<MobileSheetTab>('TUTKA');
   const [replayMode, setReplayMode] = useState(false);
   const [showSummaryModal, setShowSummaryModal] = useState(false);
   const [lastInspection, setLastInspection] = useState<TrackInspectionResult | null>(null);
@@ -224,7 +236,20 @@ export default function App() {
   showRangesRef.current = showHareRanges;
   const passPreviewRef = useRef<{ pos: Vec2; visibilityRangeM: number } | null>(null);
 
-  // Hiiren raahaus / panorointi
+  // Hiiren ja kosketusnäytön raahaus / nipistyszoomaus
+  const activePointersRef = useRef<Map<number, { x: number; y: number; pointerType: string }>>(new Map());
+  const pinchRef = useRef<{
+    active: boolean;
+    lastDist: number;
+    lastMidX: number;
+    lastMidY: number;
+  }>({
+    active: false,
+    lastDist: 0,
+    lastMidX: 0,
+    lastMidY: 0,
+  });
+  const gestureWasMultiTouchRef = useRef(false);
   const dragRef = useRef<{
     active: boolean;
     startX: number;
@@ -232,6 +257,7 @@ export default function App() {
     camStartX: number;
     camStartY: number;
     moved: boolean;
+    pointerType: string;
   }>({
     active: false,
     startX: 0,
@@ -239,6 +265,7 @@ export default function App() {
     camStartX: 1500,
     camStartY: 1500,
     moved: false,
+    pointerType: 'mouse',
   });
 
   const buildAudioCallbacks = useCallback((sound: SoundEngine): AudioCallbacks => {
@@ -902,21 +929,89 @@ export default function App() {
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     soundRef.current?.init();
-    dragRef.current = {
-      active: true,
-      startX: e.clientX,
-      startY: e.clientY,
-      camStartX: cameraRef.current.centerX,
-      camStartY: cameraRef.current.centerY,
-      moved: false,
-    };
+    if (mobilePopover) {
+      setMobilePopover(null);
+    }
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture errors on synthetic events
+    }
+
+    activePointersRef.current.set(e.pointerId, {
+      x: e.clientX,
+      y: e.clientY,
+      pointerType: e.pointerType,
+    });
+
+    if (activePointersRef.current.size === 1) {
+      gestureWasMultiTouchRef.current = false;
+      pinchRef.current.active = false;
+      dragRef.current = {
+        active: true,
+        startX: e.clientX,
+        startY: e.clientY,
+        camStartX: cameraRef.current.centerX,
+        camStartY: cameraRef.current.centerY,
+        moved: false,
+        pointerType: e.pointerType,
+      };
+    } else if (activePointersRef.current.size >= 2) {
+      gestureWasMultiTouchRef.current = true;
+      dragRef.current.active = false;
+      const pts = Array.from(activePointersRef.current.values());
+      const rect = e.currentTarget.getBoundingClientRect();
+      const dx = pts[1].x - pts[0].x;
+      const dy = pts[1].y - pts[0].y;
+      pinchRef.current = {
+        active: true,
+        lastDist: Math.hypot(dx, dy),
+        lastMidX: (pts[0].x + pts[1].x) / 2 - rect.left,
+        lastMidY: (pts[0].y + pts[1].y) / 2 - rect.top,
+      };
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, {
+        x: e.clientX,
+        y: e.clientY,
+        pointerType: e.pointerType,
+      });
+    }
+
+    if (activePointersRef.current.size >= 2 && pinchRef.current.active) {
+      const pts = Array.from(activePointersRef.current.values());
+      const rect = e.currentTarget.getBoundingClientRect();
+      const midX = (pts[0].x + pts[1].x) / 2 - rect.left;
+      const midY = (pts[0].y + pts[1].y) / 2 - rect.top;
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+
+      if (pinchRef.current.lastDist > 6 && dist > 6) {
+        const cam = cameraRef.current;
+        const maxW = engineRef.current?.map.widthM ?? 3000;
+        const maxH = engineRef.current?.map.heightM ?? 3000;
+        const worldMidX = cam.centerX + (pinchRef.current.lastMidX - rect.width / 2) / cam.pxPerMeter;
+        const worldMidY = cam.centerY + (pinchRef.current.lastMidY - rect.height / 2) / cam.pxPerMeter;
+
+        const nextZoom = Math.max(0.15, Math.min(2.6, cam.pxPerMeter * (dist / pinchRef.current.lastDist)));
+        cam.pxPerMeter = nextZoom;
+        cam.centerX = Math.max(0, Math.min(maxW, worldMidX - (midX - rect.width / 2) / nextZoom));
+        cam.centerY = Math.max(0, Math.min(maxH, worldMidY - (midY - rect.height / 2) / nextZoom));
+      }
+
+      pinchRef.current.lastDist = dist;
+      pinchRef.current.lastMidX = midX;
+      pinchRef.current.lastMidY = midY;
+      return;
+    }
+
     if (dragRef.current.active) {
       const dx = e.clientX - dragRef.current.startX;
       const dy = e.clientY - dragRef.current.startY;
-      if (Math.hypot(dx, dy) > 5) {
+      const moveThreshold = dragRef.current.pointerType === 'touch' ? 9 : 5;
+      if (Math.hypot(dx, dy) > moveThreshold) {
         dragRef.current.moved = true;
       }
       if (dragRef.current.moved) {
@@ -927,6 +1022,10 @@ export default function App() {
         cam.centerY = Math.max(0, Math.min(maxH, dragRef.current.camStartY - dy / cam.pxPerMeter));
         return;
       }
+    }
+
+    if (e.pointerType === 'touch') {
+      return;
     }
 
     hoverPointerRef.current = { clientX: e.clientX, clientY: e.clientY };
@@ -968,10 +1067,37 @@ export default function App() {
     });
   };
 
-  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const wasMoved = dragRef.current.moved;
+  const handlePointerUpOrCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors
+    }
+
+    if (activePointersRef.current.size === 1) {
+      pinchRef.current.active = false;
+      const remaining = Array.from(activePointersRef.current.values())[0];
+      dragRef.current = {
+        active: true,
+        startX: remaining.x,
+        startY: remaining.y,
+        camStartX: cameraRef.current.centerX,
+        camStartY: cameraRef.current.centerY,
+        moved: true,
+        pointerType: remaining.pointerType,
+      };
+      return;
+    }
+
+    pinchRef.current.active = false;
+    const wasMoved = dragRef.current.moved || gestureWasMultiTouchRef.current;
     dragRef.current.active = false;
-    if (wasMoved || showStartModal || replayMode) return;
+    gestureWasMultiTouchRef.current = false;
+
+    if (e.type === 'pointercancel' || wasMoved || showStartModal || replayMode) return;
 
     const engine = engineRef.current;
     if (!engine || engine.isDayEnded) return;
@@ -1204,184 +1330,251 @@ export default function App() {
     return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
   };
 
+  const handleEndDayNow = () => {
+    const curEngine = engineRef.current;
+    if (!curEngine) return;
+    curEngine.endDay();
+    finalizeHuntDayInKennel(curEngine);
+    setSpeed(0);
+    speedRef.current = 0;
+    setShowSummaryModal(true);
+    showSummaryRef.current = true;
+    saveSession();
+  };
+
+  const handleToggleDevModeNow = () => {
+    const next = !devMode;
+    setDevMode(next);
+    devModeRef.current = next;
+    if (next) {
+      devModeUsedInHuntRef.current = true;
+      setDevModeUsedInHunt(true);
+    }
+    setRightTab(next ? 'KEHITYS' : 'TUTKA');
+    setMobileSheetTab(next ? 'KEHITYS' : 'TUTKA');
+    saveSession();
+  };
+
+  const handleSelectSpeedNow = (opt: TimeSpeedOption) => {
+    soundRef.current?.init();
+    setSpeed(opt);
+    speedRef.current = opt;
+    saveSession();
+  };
+
+  const canMoveHeat2 = Boolean(trial?.phase === 'ODOTTAA_2_ERAA' && dog?.mode === 'KYTKETTYNA');
+
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#ECEEE9] text-[#1A201C]">
-      {/* Ylätunniste: Rauhallinen 3-vyöhykkeinen hallintapalkki */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-6 border-b border-[#D4D9D2] bg-[#FAFBF9] px-5">
-        {/* Vyöhyke 1: Nimi + olosuhdetieto */}
-        <div className="flex items-baseline gap-3 min-w-0">
-          <span className="font-display text-lg font-bold tracking-tight text-[#1A201C] whitespace-nowrap shrink-0">
-            Ajossa
-          </span>
-          {activeHuntPlayStyleRef.current === 'CAREER' && activeHuntCareerDateTextRef.current && (
-            <span className="hidden sm:inline-block rounded-md border border-[#2F5233]/30 bg-[#EDF3EE] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#2F5233] whitespace-nowrap shrink-0">
-              {(() => {
-                const parts = activeHuntCareerDateTextRef.current!.split('.').map(Number);
-                const dateFmt =
-                  parts.length === 3 && parts.every(Number.isFinite)
-                    ? formatCareerDateLoc({ day: parts[0], month: parts[1], year: parts[2] }, lang)
-                    : activeHuntCareerDateTextRef.current!;
-                return lang === 'en'
-                  ? `S${activeHuntCareerSeasonRef.current ?? career.seasonNumber} · ${dateFmt}`
-                  : `Kausi ${activeHuntCareerSeasonRef.current ?? career.seasonNumber} · ${dateFmt}`;
-              })()}
+    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-[#ECEEE9] text-[#1A201C]">
+      {isMobileLayout && mobilePopover !== null && (
+        <div
+          className="fixed inset-0 z-30 bg-black/10"
+          onClick={() => setMobilePopover(null)}
+          aria-hidden="true"
+        />
+      )}
+
+      {isMobileLayout ? (
+        <MobileTopBar
+          engine={engine ?? null}
+          speed={speed}
+          onSelectSpeed={handleSelectSpeedNow}
+          activePopover={mobilePopover}
+          onTogglePopover={(id) => {
+            setMobileSheetOpen(false);
+            setMobilePopover(id);
+          }}
+          dogGpsDistM={dogGpsDistM}
+          latestBarkRate={latestBarkRate}
+          soundEnabled={soundEnabled}
+          onToggleSound={handleToggleSound}
+          devMode={devMode}
+          onToggleDevMode={handleToggleDevModeNow}
+          isTrial={Boolean(isTrial)}
+          autoShoot={Boolean(params.autoShoot)}
+          onToggleAutoShoot={(val) => handleUpdateParams({ ...params, autoShoot: val })}
+          onOpenKennel={() => setShowKennelModal(true)}
+          onOpenGuide={() => setShowGuideModal(true)}
+          onExportHunt={handleExportHuntFile}
+          onNewDay={() => setShowStartModal(true)}
+          onEndDay={handleEndDayNow}
+          detectedMobile={detectedMobile}
+          layoutPreference={layoutPreference}
+          onChangeLayoutPreference={setLayoutPreference}
+        />
+      ) : (
+        /* Ylätunniste: Rauhallinen 3-vyöhykkeinen hallintapalkki (työpöytä) */
+        <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[#D4D9D2] bg-[#FAFBF9] px-5">
+          {/* Vyöhyke 1: Nimi + olosuhdetieto */}
+          <div className="flex min-w-0 items-baseline gap-3">
+            <span className="font-display text-lg font-bold tracking-tight text-[#1A201C] whitespace-nowrap shrink-0">
+              Ajossa
             </span>
-          )}
-          {engine && (
-            <span className="hidden lg:inline-block truncate text-xs text-[#5A655E]">
-              {t.headerConditions(
-                engine.map.presetNameFi,
-                getWeatherNameFromFi(engine.weather.nameFi, lang),
-                engine.weather.temperatureC > 0 ? `+${engine.weather.temperatureC}` : String(engine.weather.temperatureC),
-                getWindDirectionLoc(engine.weather.windDirRad, lang),
-                engine.weather.windSpeedMs.toFixed(1),
-                formatDurationLoc(engine.getRemainingDaylightSec(), lang)
-              )}
-            </span>
-          )}
-        </div>
-
-        {/* Vyöhyke 2: Kello ja ajan nopeus */}
-        <div className="flex items-center gap-3 shrink-0">
-          <div className="font-mono text-base font-semibold text-[#1A201C] whitespace-nowrap">
-            {engine ? formatClockTime(engine.timeSec) : '07:45'}
+            {activeHuntPlayStyleRef.current === 'CAREER' && activeHuntCareerDateTextRef.current && (
+              <span className="hidden sm:inline-block rounded-md border border-[#2F5233]/30 bg-[#EDF3EE] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#2F5233] whitespace-nowrap shrink-0">
+                {(() => {
+                  const parts = activeHuntCareerDateTextRef.current!.split('.').map(Number);
+                  const dateFmt =
+                    parts.length === 3 && parts.every(Number.isFinite)
+                      ? formatCareerDateLoc({ day: parts[0], month: parts[1], year: parts[2] }, lang)
+                      : activeHuntCareerDateTextRef.current!;
+                  return lang === 'en'
+                    ? `S${activeHuntCareerSeasonRef.current ?? career.seasonNumber} · ${dateFmt}`
+                    : `Kausi ${activeHuntCareerSeasonRef.current ?? career.seasonNumber} · ${dateFmt}`;
+                })()}
+              </span>
+            )}
+            {engine && (
+              <span className="hidden lg:inline-block truncate text-xs text-[#5A655E]">
+                {t.headerConditions(
+                  engine.map.presetNameFi,
+                  getWeatherNameFromFi(engine.weather.nameFi, lang),
+                  engine.weather.temperatureC > 0 ? `+${engine.weather.temperatureC}` : String(engine.weather.temperatureC),
+                  getWindDirectionLoc(engine.weather.windDirRad, lang),
+                  engine.weather.windSpeedMs.toFixed(1),
+                  formatDurationLoc(engine.getRemainingDaylightSec(), lang)
+                )}
+              </span>
+            )}
           </div>
-          <div className="flex items-center gap-0.5 rounded-lg border border-[#D4D9D2] bg-[#EFF2ED] p-0.5">
-            {SPEED_OPTIONS.map((opt) => {
-              const active = speed === opt;
-              return (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => {
-                    soundRef.current?.init();
-                    setSpeed(opt);
-                    speedRef.current = opt;
-                    saveSession();
-                  }}
-                  className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-mono text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'bg-[#2F5233] text-white'
-                      : 'text-[#434D46] hover:bg-white/70 hover:text-[#1A201C]'
-                  }`}
-                >
-                  {opt === 0 ? (
-                    <>
-                      <Pause className="h-3 w-3" />
-                      <span>{t.pauseLabel}</span>
-                    </>
-                  ) : (
-                    <>
-                      {opt === 1 && <Play className="h-3 w-3" />}
-                      <span>{opt}×</span>
-                    </>
-                  )}
-                </button>
-              );
-            })}
+
+          {/* Vyöhyke 2: Kello ja ajan nopeus */}
+          <div className="flex items-center gap-3 shrink-0">
+            <div className="font-mono text-base font-semibold text-[#1A201C] whitespace-nowrap">
+              {engine ? formatClockTime(engine.timeSec) : '07:45'}
+            </div>
+            <div className="flex items-center gap-0.5 rounded-lg border border-[#D4D9D2] bg-[#EFF2ED] p-0.5">
+              {SPEED_OPTIONS.map((opt) => {
+                const active = speed === opt;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => handleSelectSpeedNow(opt)}
+                    className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-mono text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-[#2F5233] text-white'
+                        : 'text-[#434D46] hover:bg-white/70 hover:text-[#1A201C]'
+                    }`}
+                  >
+                    {opt === 0 ? (
+                      <>
+                        <Pause className="h-3 w-3" />
+                        <span>{t.pauseLabel}</span>
+                      </>
+                    ) : (
+                      <>
+                        {opt === 1 && <Play className="h-3 w-3" />}
+                        <span>{opt}×</span>
+                      </>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
 
-        {/* Vyöhyke 3: Kieli, koiratarha, ääni, kehittäjätila ja päivän lopetus */}
-        <div className="flex items-center gap-2 shrink-0">
-          <LanguageSwitcher compact />
+          {/* Vyöhyke 3: Kieli, koiratarha, ääni, kehittäjätila ja päivän lopetus */}
+          <div className="flex items-center gap-2 shrink-0">
+            <LanguageSwitcher compact />
 
-          <button
-            type="button"
-            onClick={() => setShowGuideModal(true)}
-            title={t.guideBtnTitle}
-            className="flex items-center gap-1.5 rounded-lg border border-[#D4D9D2] bg-white px-2.5 py-1.5 text-xs font-medium text-[#28312B] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap shrink-0"
-          >
-            <HelpCircle className="h-3.5 w-3.5 text-[#2F5233]" />
-            <span className="hidden md:inline">{t.guideBtn}</span>
-          </button>
+            {(detectedMobile || layoutPreference !== 'AUTO') && (
+              <button
+                type="button"
+                onClick={() => setLayoutPreference('MOBILE')}
+                title={t.mobileSwitchToMobileBtn}
+                className="flex items-center gap-1 rounded-lg border border-[#D4D9D2] bg-white px-2.5 py-1.5 text-xs font-medium text-[#28312B] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap shrink-0"
+              >
+                <Smartphone className="h-3.5 w-3.5 text-[#2F5233]" />
+                <span className="hidden xl:inline">{t.mobileSwitchToMobileBtn}</span>
+              </button>
+            )}
 
-          <button
-            type="button"
-            onClick={() => setShowKennelModal(true)}
-            title={t.kennelDiaryHeaderTitle}
-            className="flex items-center gap-1.5 rounded-lg border border-[#D4D9D2] bg-white px-3 py-1.5 text-xs font-medium text-[#28312B] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap shrink-0"
-          >
-            <BookOpen className="h-3.5 w-3.5 text-[#2F5233]" />
-            <span className="hidden md:inline">{t.kennelDiaryHeaderBtn}</span>
-          </button>
-
-          {engine && (
             <button
               type="button"
-              onClick={handleExportHuntFile}
-              title={t.saveHuntFileTitle}
+              onClick={() => setShowGuideModal(true)}
+              title={t.guideBtnTitle}
               className="flex items-center gap-1.5 rounded-lg border border-[#D4D9D2] bg-white px-2.5 py-1.5 text-xs font-medium text-[#28312B] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap shrink-0"
             >
-              <Download className="h-3.5 w-3.5 text-[#2F5233]" />
-              <span className="hidden xl:inline">{t.saveHuntFileBtn}</span>
+              <HelpCircle className="h-3.5 w-3.5 text-[#2F5233]" />
+              <span className="hidden md:inline">{t.guideBtn}</span>
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={handleToggleSound}
-            title={soundEnabled ? t.muteTitle : t.unmuteTitle}
-            className="flex items-center gap-1.5 rounded-lg border border-[#D4D9D2] bg-white px-3 py-1.5 text-xs font-medium text-[#28312B] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap shrink-0"
-          >
-            {soundEnabled ? <Volume2 className="h-3.5 w-3.5 text-[#2F5233]" /> : <VolumeX className="h-3.5 w-3.5 text-[#7A847D]" />}
-            <span className="hidden sm:inline">{soundEnabled ? t.soundOn : t.soundMuted}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              const next = !devMode;
-              setDevMode(next);
-              devModeRef.current = next;
-              if (next) {
-                devModeUsedInHuntRef.current = true;
-                setDevModeUsedInHunt(true);
-              }
-              setRightTab(next ? 'KEHITYS' : 'TUTKA');
-              saveSession();
-            }}
-            className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-              devMode
-                ? 'border-[#1E40AF] bg-[#EFF6FF] text-[#1E3A8A]'
-                : 'border-[#D4D9D2] bg-white text-[#28312B] hover:bg-[#F2F4F0]'
-            }`}
-          >
-            <Wrench className="h-3.5 w-3.5" />
-            <span>{t.devModeBtn}</span>
-          </button>
-
-          {engine && (
             <button
               type="button"
-              onClick={() => {
-                engine.endDay();
-                finalizeHuntDayInKennel(engine);
-                setSpeed(0);
-                speedRef.current = 0;
-                setShowSummaryModal(true);
-                showSummaryRef.current = true;
-                saveSession();
-              }}
-              className="rounded-lg bg-[#28312B] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1A201C] whitespace-nowrap shrink-0"
+              onClick={() => setShowKennelModal(true)}
+              title={t.kennelDiaryHeaderTitle}
+              className="flex items-center gap-1.5 rounded-lg border border-[#D4D9D2] bg-white px-3 py-1.5 text-xs font-medium text-[#28312B] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap shrink-0"
             >
-              {isTrial ? t.endTrialBtn : t.endDayBtn}
+              <BookOpen className="h-3.5 w-3.5 text-[#2F5233]" />
+              <span className="hidden md:inline">{t.kennelDiaryHeaderBtn}</span>
             </button>
-          )}
-        </div>
-      </header>
+
+            {engine && (
+              <button
+                type="button"
+                onClick={handleExportHuntFile}
+                title={t.saveHuntFileTitle}
+                className="flex items-center gap-1.5 rounded-lg border border-[#D4D9D2] bg-white px-2.5 py-1.5 text-xs font-medium text-[#28312B] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap shrink-0"
+              >
+                <Download className="h-3.5 w-3.5 text-[#2F5233]" />
+                <span className="hidden xl:inline">{t.saveHuntFileBtn}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleToggleSound}
+              title={soundEnabled ? t.muteTitle : t.unmuteTitle}
+              className="flex items-center gap-1.5 rounded-lg border border-[#D4D9D2] bg-white px-3 py-1.5 text-xs font-medium text-[#28312B] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap shrink-0"
+            >
+              {soundEnabled ? <Volume2 className="h-3.5 w-3.5 text-[#2F5233]" /> : <VolumeX className="h-3.5 w-3.5 text-[#7A847D]" />}
+              <span className="hidden sm:inline">{soundEnabled ? t.soundOn : t.soundMuted}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleDevModeNow}
+              className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                devMode
+                  ? 'border-[#1E40AF] bg-[#EFF6FF] text-[#1E3A8A]'
+                  : 'border-[#D4D9D2] bg-white text-[#28312B] hover:bg-[#F2F4F0]'
+              }`}
+            >
+              <Wrench className="h-3.5 w-3.5" />
+              <span>{t.devModeBtn}</span>
+            </button>
+
+            {engine && (
+              <button
+                type="button"
+                onClick={handleEndDayNow}
+                className="rounded-lg bg-[#28312B] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1A201C] whitespace-nowrap shrink-0"
+              >
+                {isTrial ? t.endTrialBtn : t.endDayBtn}
+              </button>
+            )}
+          </div>
+        </header>
+      )}
 
       {/* Päänäkymä: Maastokartta + Koiratutkapaneeli */}
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+      <div className={`flex min-h-0 flex-1 ${isMobileLayout ? 'flex-col' : 'flex-row'}`}>
         {/* Vasen: Topografinen kartta-canvas */}
-        <div ref={containerRef} className="relative min-h-[320px] flex-1 overflow-hidden bg-[#E5E8E2]">
+        <div
+          ref={containerRef}
+          className={`relative flex-1 overflow-hidden bg-[#E5E8E2] ${isMobileLayout ? 'min-h-0' : 'min-h-[320px]'}`}
+        >
           <canvas
             ref={canvasRef}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
+            onPointerUp={handlePointerUpOrCancel}
+            onPointerCancel={handlePointerUpOrCancel}
             onPointerLeave={() => {
-              dragRef.current.active = false;
+              if (activePointersRef.current.size === 0) {
+                dragRef.current.active = false;
+              }
               passPreviewRef.current = null;
               lastHoverKeyRef.current = '';
               setHoverInfo(null);
@@ -1391,12 +1584,18 @@ export default function App() {
           />
 
           {/* Kartan zoomaus- ja keskityspainikkeet */}
-          <div className="absolute right-4 top-4 flex flex-col gap-1.5">
+          <div
+            className={`absolute flex flex-col gap-1.5 ${
+              isMobileLayout ? 'bottom-3 right-2.5 z-10' : 'right-4 top-4'
+            }`}
+          >
             <button
               type="button"
               onClick={() => zoomBy(1.25)}
               title={t.zoomInTitle}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#C8CEC6] bg-white/95 text-[#1A201C] shadow-xs hover:bg-white"
+              className={`flex items-center justify-center rounded-xl border border-[#C8CEC6] bg-white/95 text-[#1A201C] shadow-xs hover:bg-white ${
+                isMobileLayout ? 'h-11 w-11' : 'h-9 w-9 rounded-lg'
+              }`}
             >
               <Plus className="h-4 w-4" />
             </button>
@@ -1404,7 +1603,9 @@ export default function App() {
               type="button"
               onClick={() => zoomBy(0.8)}
               title={t.zoomOutTitle}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#C8CEC6] bg-white/95 text-[#1A201C] shadow-xs hover:bg-white"
+              className={`flex items-center justify-center rounded-xl border border-[#C8CEC6] bg-white/95 text-[#1A201C] shadow-xs hover:bg-white ${
+                isMobileLayout ? 'h-11 w-11' : 'h-9 w-9 rounded-lg'
+              }`}
             >
               <Minus className="h-4 w-4" />
             </button>
@@ -1412,7 +1613,9 @@ export default function App() {
               type="button"
               onClick={centerOnHunter}
               title={t.centerHunterTitle}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#C8CEC6] bg-white/95 text-[#1D4ED8] shadow-xs hover:bg-white"
+              className={`flex items-center justify-center rounded-xl border border-[#C8CEC6] bg-white/95 text-[#1D4ED8] shadow-xs hover:bg-white ${
+                isMobileLayout ? 'h-11 w-11' : 'h-9 w-9 rounded-lg'
+              }`}
             >
               <Crosshair className="h-4 w-4" />
             </button>
@@ -1420,11 +1623,46 @@ export default function App() {
               type="button"
               onClick={centerOnDogGps}
               title={t.centerDogGpsTitle}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#C8CEC6] bg-white/95 text-[#DC2626] shadow-xs hover:bg-white"
+              className={`flex items-center justify-center rounded-xl border border-[#C8CEC6] bg-white/95 text-[#DC2626] shadow-xs hover:bg-white ${
+                isMobileLayout ? 'h-11 w-11' : 'h-9 w-9 rounded-lg'
+              }`}
             >
               <Radio className="h-4 w-4" />
             </button>
           </div>
+
+          {/* Mobiilin aktiivisen kosketustyökalun vihje */}
+          {isMobileLayout && mapTool !== 'LIIKU' && !replayMode && (
+            <div className="absolute left-2.5 top-2.5 z-10 flex items-center gap-2 rounded-xl border border-[#D97706]/45 bg-[#FFFBEB]/95 px-3 py-1.5 text-xs font-semibold text-[#78350F] shadow-sm backdrop-blur-xs">
+              <span>{t.mobileTapToolHint(mapTool === 'PASSI' ? t.toolPass : t.toolMarker)}</span>
+              <button
+                type="button"
+                onClick={() => setMapTool('LIIKU')}
+                className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-black/5"
+                title={t.closeBtn}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Mobiilin 2. erään siirtymisen pikapainike kartalla */}
+          {isMobileLayout && canMoveHeat2 && engine && (
+            <button
+              type="button"
+              onClick={() => {
+                if (engine.moveHunterToHeat2Sector()) {
+                  cameraRef.current.centerX = engine.hunter.pos.x;
+                  cameraRef.current.centerY = engine.hunter.pos.y;
+                  setTick((tickVal) => tickVal + 1);
+                  saveSession();
+                }
+              }}
+              className="absolute bottom-3 left-2.5 z-10 flex min-h-[44px] items-center rounded-xl bg-[#2F5233] px-3.5 text-xs font-semibold text-white shadow-lg active:bg-[#254229]"
+            >
+              {t.mobileHeat2ReadyShort}
+            </button>
+          )}
 
           {/* Ampumatilanne ja laukauksen tulos (pois päältä ajokokeessa) */}
           {!isTrial && engine?.activeEncounter && !replayMode && !engine.isDayEnded && (
@@ -1449,7 +1687,7 @@ export default function App() {
           )}
 
           {bayedSupi && engine && hunter && (
-            <div className="absolute left-1/2 top-4 z-20 w-[min(92vw,396px)] -translate-x-1/2 rounded-xl border border-[#D97706]/55 bg-[#FFFBEB]/96 p-4 shadow-lg backdrop-blur-xs">
+            <div className="absolute left-1/2 top-2.5 sm:top-4 z-20 w-[min(94vw,396px)] -translate-x-1/2 rounded-xl border border-[#D97706]/55 bg-[#FFFBEB]/96 p-3.5 sm:p-4 shadow-lg backdrop-blur-xs">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="font-display text-sm font-bold text-[#78350F]">
                   {t.bayedBannerTitle}
@@ -1477,7 +1715,7 @@ export default function App() {
                       setTick((tick) => tick + 1);
                       saveSession();
                     }}
-                    className="rounded-lg bg-[#B45309] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#92400E]"
+                    className="min-h-[44px] rounded-lg bg-[#B45309] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#92400E]"
                   >
                     {isTrial ? t.dispatchRaccoonDogNoGunBtn : t.dispatchRaccoonDogBtn}
                   </button>
@@ -1498,7 +1736,7 @@ export default function App() {
                       setTick((tick) => tick + 1);
                       saveSession();
                     }}
-                    className="rounded-lg border border-[#D97706]/50 bg-white px-3 py-2 text-xs font-semibold text-[#78350F] transition-colors hover:bg-[#FEF3C7]"
+                    className="min-h-[44px] rounded-lg border border-[#D97706]/50 bg-white px-3 py-2 text-xs font-semibold text-[#78350F] transition-colors hover:bg-[#FEF3C7]"
                   >
                     {t.releaseRaccoonDogBtn}
                   </button>
@@ -1510,7 +1748,7 @@ export default function App() {
                     setTick((tick) => tick + 1);
                     saveSession();
                   }}
-                  className="w-full rounded-lg border border-[#D97706]/35 bg-white/80 px-3 py-1.5 text-xs font-medium text-[#78350F] transition-colors hover:bg-[#FEF3C7] whitespace-nowrap"
+                  className="min-h-[40px] w-full rounded-lg border border-[#D97706]/35 bg-white/80 px-3 py-1.5 text-xs font-medium text-[#78350F] transition-colors hover:bg-[#FEF3C7] whitespace-nowrap"
                 >
                   {t.recallDogBtn}
                 </button>
@@ -1519,7 +1757,7 @@ export default function App() {
           )}
 
           {saveErrorBanner && (
-            <div className="absolute bottom-4 left-4 z-20 flex max-w-md items-start justify-between gap-3 rounded-lg border border-[#DC2626]/45 bg-[#FEF2F2] px-3.5 py-2.5 text-xs text-[#991B1B] shadow-md">
+            <div className="absolute bottom-3 left-2.5 right-16 sm:bottom-4 sm:left-4 sm:right-auto z-20 flex max-w-md items-start justify-between gap-3 rounded-lg border border-[#DC2626]/45 bg-[#FEF2F2] px-3.5 py-2.5 text-xs text-[#991B1B] shadow-md">
               <span className="font-medium leading-relaxed">{saveErrorBanner}</span>
               <button
                 type="button"
@@ -1534,7 +1772,7 @@ export default function App() {
 
           {!engine?.activeEncounter && !bayedSupi && lastShotBanner && !replayMode && (
             <div
-              className={`absolute left-1/2 top-4 z-20 flex w-[min(92vw,390px)] -translate-x-1/2 items-start justify-between gap-3 rounded-lg border px-4 py-2.5 text-xs shadow-md ${
+              className={`absolute left-1/2 top-2.5 sm:top-4 z-20 flex w-[min(94vw,390px)] -translate-x-1/2 items-start justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-xs shadow-md ${
                 lastShotBanner.outcome === 'KAATO'
                   ? 'border-[#15803D]/40 bg-[#F0FDF4] text-[#14532D]'
                   : lastShotBanner.outcome === 'HAAVAKKO'
@@ -1556,30 +1794,32 @@ export default function App() {
 
           {/* Jälkianalyysipalkki päivän päätyttyä */}
           {replayMode && (
-            <div className="absolute left-4 top-4 flex flex-wrap items-center gap-3 rounded-lg border border-[#C8CEC6] bg-white/95 px-4 py-2.5 text-xs shadow-sm">
+            <div className="absolute left-2.5 right-2.5 top-2.5 sm:left-4 sm:right-auto sm:top-4 z-20 flex max-w-3xl flex-wrap items-center gap-2 sm:gap-3 rounded-lg border border-[#C8CEC6] bg-white/95 px-3 py-2 sm:px-4 sm:py-2.5 text-xs shadow-sm">
               <span className="font-semibold text-[#1A201C]">{t.replayBarTitle}</span>
               <span className="text-[#7C3AED] font-medium">{t.replayHares}</span>
               <span className="text-[#DC2626] font-medium">{t.replayDog}</span>
               <span className="text-[#1D4ED8] font-medium">{t.replayHunter}</span>
-              <button
-                type="button"
-                onClick={() => setShowSummaryModal(true)}
-                className="ml-2 rounded border border-[#D4D9D2] bg-[#FAFBF9] px-2.5 py-1 font-semibold text-[#1A201C] hover:bg-[#EFF2ED]"
-              >
-                {t.showSummaryBtn}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowStartModal(true)}
-                className="rounded bg-[#2F5233] px-2.5 py-1 font-semibold text-white hover:bg-[#254229]"
-              >
-                {t.newDayBtn}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowSummaryModal(true)}
+                  className="min-h-[36px] rounded border border-[#D4D9D2] bg-[#FAFBF9] px-2.5 py-1 font-semibold text-[#1A201C] hover:bg-[#EFF2ED] whitespace-nowrap"
+                >
+                  {t.showSummaryBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowStartModal(true)}
+                  className="min-h-[36px] rounded bg-[#2F5233] px-2.5 py-1 font-semibold text-white hover:bg-[#254229] whitespace-nowrap"
+                >
+                  {t.newDayBtn}
+                </button>
+              </div>
             </div>
           )}
 
-          {/* Maastotieto ja passi-arvio kursorin alla */}
-          {hoverInfo && (() => {
+          {/* Maastotieto ja passi-arvio kursorin alla (vain osoitinlaitteilla) */}
+          {!isMobileLayout && hoverInfo && (() => {
             const locAss = getPassAssessmentLoc(hoverInfo.assessment, lang);
             return (
               <div className="pointer-events-none absolute bottom-4 right-4 max-w-xs rounded-md border border-[#C8CEC6] bg-white/92 px-3 py-1.5 text-xs text-[#28312B] shadow-xs">
@@ -1599,8 +1839,74 @@ export default function App() {
           })()}
         </div>
 
-        {/* Oikea sivupalkki: Koiratutka, metsästäjän komennot ja loki */}
-        <aside className="flex max-h-[45dvh] w-full shrink-0 flex-col border-t border-[#D4D9D2] bg-[#F7F8F5] md:max-h-none md:w-[376px] md:border-l md:border-t-0">
+        {/* Mobiilissa alapalkin toimintopainikkeet, työpöydällä oikea sivupalkki */}
+        {isMobileLayout ? (
+          <MobileBottomDock
+            engine={engine ?? null}
+            mapTool={mapTool}
+            onChangeMapTool={setMapTool}
+            activePopover={mobilePopover}
+            onTogglePopover={setMobilePopover}
+            sheetOpen={mobileSheetOpen}
+            onOpenSheet={(tab) => {
+              if (tab) setMobileSheetTab(tab);
+              setMobilePopover(null);
+              setMobileSheetOpen(true);
+            }}
+            canLeash={canLeash}
+            onReleaseDog={() => {
+              soundRef.current?.init();
+              engine?.releaseDog();
+              setTick((tk) => tk + 1);
+              saveSession();
+            }}
+            onRecallDog={() => {
+              engine?.recallDog();
+              setTick((tk) => tk + 1);
+              saveSession();
+            }}
+            onLeashDog={() => {
+              engine?.leashDog();
+              setTick((tk) => tk + 1);
+              saveSession();
+            }}
+            onCenterDogGps={centerOnDogGps}
+            onStopHunter={() => {
+              engine?.stopHunter();
+              setTick((tk) => tk + 1);
+            }}
+            onInspectTracks={() => {
+              if (!engine) return;
+              const res = engine.inspectTracks();
+              setLastInspection(res);
+              setTick((tk) => tk + 1);
+            }}
+            lastInspection={lastInspection}
+            onSelectPass={(passId) => {
+              engine?.selectAndMoveToPass(passId);
+              setTick((tk) => tk + 1);
+            }}
+            onRemovePass={(passId) => {
+              engine?.removePassSpot(passId);
+              setTick((tk) => tk + 1);
+            }}
+            onMoveToHeat2={() => {
+              if (engine?.moveHunterToHeat2Sector()) {
+                cameraRef.current.centerX = engine.hunter.pos.x;
+                cameraRef.current.centerY = engine.hunter.pos.y;
+                setTick((tickVal) => tickVal + 1);
+                saveSession();
+              }
+            }}
+            dogGpsDistM={dogGpsDistM}
+            dogCompassFi={dogCompassFi}
+            dogMoveSummaryFi={dogMoveSummaryFi}
+            gpsPingAgeSec={gpsPingAgeSec}
+            latestBarkRate={latestBarkRate}
+            lastHeardBarkSec={lastHeardBarkSec}
+          />
+        ) : (
+          <aside className="flex w-[376px] shrink-0 flex-col border-l border-[#D4D9D2] bg-[#F7F8F5]">
           {devMode && (
             <div className="grid grid-cols-2 border-b border-[#D4D9D2] bg-[#EFF2ED] p-1">
               <button
@@ -2088,8 +2394,50 @@ export default function App() {
               </>
             )}
           </div>
-        </aside>
+          </aside>
+        )}
       </div>
+
+      {isMobileLayout && (
+        <MobileRadarSheet
+          open={mobileSheetOpen}
+          onClose={() => setMobileSheetOpen(false)}
+          activeTab={mobileSheetTab}
+          onChangeTab={setMobileSheetTab}
+          engine={engine ?? null}
+          devMode={devMode}
+          params={params}
+          onUpdateParams={handleUpdateParams}
+          showScentOverlay={showScentOverlay}
+          onToggleScentOverlay={setShowScentOverlay}
+          showHareRanges={showHareRanges}
+          onToggleHareRanges={setShowHareRanges}
+          onLoadScenario={handleLoadScenario}
+          onMoveToHeat2={() => {
+            if (engine?.moveHunterToHeat2Sector()) {
+              cameraRef.current.centerX = engine.hunter.pos.x;
+              cameraRef.current.centerY = engine.hunter.pos.y;
+              setTick((tickVal) => tickVal + 1);
+              saveSession();
+            }
+          }}
+          onSelectPass={(passId) => {
+            engine?.selectAndMoveToPass(passId);
+            setTick((tk) => tk + 1);
+          }}
+          onRemovePass={(passId) => {
+            engine?.removePassSpot(passId);
+            setTick((tk) => tk + 1);
+          }}
+          onNewDay={() => setShowStartModal(true)}
+          dogGpsDistM={dogGpsDistM}
+          dogCompassFi={dogCompassFi}
+          dogMoveSummaryFi={dogMoveSummaryFi}
+          gpsPingAgeSec={gpsPingAgeSec}
+          latestBarkRate={latestBarkRate}
+          lastHeardBarkSec={lastHeardBarkSec}
+        />
+      )}
 
       {showStartModal && (
         <StartModal

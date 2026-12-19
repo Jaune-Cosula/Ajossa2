@@ -92,10 +92,10 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#141A16]/65 p-3 sm:p-4 backdrop-blur-xs">
-      <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[#D4D9D2] bg-[#FAFBF9] shadow-xl">
-        <div className="shrink-0 border-b border-[#E3E7E1] px-6 py-4">
+      <div className="flex max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-1.5rem)] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[#D4D9D2] bg-[#FAFBF9] shadow-xl">
+        <div className="shrink-0 border-b border-[#E3E7E1] px-4 py-3.5 sm:px-6 sm:py-4">
           <div className="flex items-baseline justify-between gap-3">
-            <h2 className="font-display text-xl font-bold text-[#1A201C]">
+            <h2 className="font-display text-lg font-bold text-[#1A201C] sm:text-xl">
               {trial ? t.trialScorecardTitle : t.summaryTitle}
             </h2>
             {trial && (
@@ -111,7 +111,7 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
           </p>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-3">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 sm:px-6">
           {trial ? (
             <div className="space-y-3.5">
               {/* Palkintosija & yhteispisteet */}
@@ -228,7 +228,7 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
               {/* Lisäominaisuudet 1–5 */}
               <div className="rounded-lg border border-[#E1E5DF] bg-white p-3.5 text-xs">
                 <div className="font-display font-bold text-[#1A201C]">{t.trialExtraRatingsTitle}</div>
-                <div className="mt-2 grid grid-cols-2 gap-x-5 gap-y-1.5">
+                <div className="mt-2 grid grid-cols-1 gap-x-5 gap-y-1.5 sm:grid-cols-2">
                   {[
                     [t.trialAttrInto, trial.extraRatings.metsastysinto],
                     [t.trialAttrAudibility, trial.extraRatings.haukunKuuluvuus],
@@ -317,18 +317,18 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
           )}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-[#E3E7E1] bg-[#FAFBF9] px-6 py-4">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2.5 border-t border-[#E3E7E1] bg-[#FAFBF9] px-4 py-3 sm:gap-3 sm:px-6 sm:py-4">
           <button
             type="button"
             onClick={onInspectRoutes}
-            className="rounded-lg border border-[#C6CDC4] bg-white px-4 py-2 text-sm font-semibold text-[#1A201C] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap"
+            className="min-h-[44px] rounded-lg border border-[#C6CDC4] bg-white px-4 py-2 text-sm font-semibold text-[#1A201C] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap"
           >
             {t.inspectRoutesBtn}
           </button>
           <button
             type="button"
             onClick={onNewDay}
-            className="rounded-lg bg-[#2F5233] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#254229] whitespace-nowrap"
+            className="min-h-[44px] rounded-lg bg-[#2F5233] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#254229] whitespace-nowrap"
           >
             {t.newHuntingDayBtn}
           </button>

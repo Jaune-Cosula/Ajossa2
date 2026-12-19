@@ -53,7 +53,7 @@ export const EncounterOverlay: React.FC<EncounterOverlayProps> = ({
       : 'text-[#B91C1C] bg-[#FEF2F2] border-[#FECACA]';
 
   return (
-    <div className="absolute left-1/2 top-4 z-20 w-[min(92vw,396px)] -translate-x-1/2 rounded-xl border border-[#B9C2B6] bg-[#FAFBF9]/96 p-4 shadow-lg backdrop-blur-xs">
+    <div className="absolute left-1/2 top-2.5 sm:top-4 z-20 w-[min(94vw,396px)] -translate-x-1/2 rounded-xl border border-[#B9C2B6] bg-[#FAFBF9]/96 p-3.5 sm:p-4 shadow-lg backdrop-blur-xs">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Crosshair className="h-4 w-4 text-[#B45309]" />
@@ -142,7 +142,7 @@ export const EncounterOverlay: React.FC<EncounterOverlayProps> = ({
         <button
           type="button"
           onClick={onShoot}
-          className={`rounded-lg px-3 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap ${
+          className={`min-h-[44px] rounded-lg px-3 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap ${
             encounter.dogBehindLineDanger
               ? 'bg-[#B91C1C] hover:bg-[#991B1B]'
               : 'bg-[#2F5233] hover:bg-[#254229]'
@@ -153,7 +153,7 @@ export const EncounterOverlay: React.FC<EncounterOverlayProps> = ({
         <button
           type="button"
           onClick={onLetPass}
-          className="rounded-lg border border-[#C6CDC4] bg-white px-3 py-2 text-xs font-semibold text-[#1A201C] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap"
+          className="min-h-[44px] rounded-lg border border-[#C6CDC4] bg-white px-3 py-2 text-xs font-semibold text-[#1A201C] transition-colors hover:bg-[#F2F4F0] whitespace-nowrap"
         >
           {t.letPassBtn}
         </button>
